@@ -44,6 +44,11 @@ func _finish() -> void:
 	_ok = _pico42_legibility() and _ok
 	_ok = _pico42b_waves_credit() and _ok
 	_ok = _pico42b_panel_in_view() and _ok
+	_ok = _pico26_sound_maths() and _ok
+	_ok = _pico26_creaks() and _ok
+	_ok = _pico26_mute_frames() and _ok
+	_ok = _pico26_scene() and _ok
+	_ok = _pico26_strings_and_strip() and _ok
 	print("SELFTEST ", "PASS" if _ok else "FAIL")
 	quit(0 if _ok else 1)
 
@@ -1916,11 +1921,12 @@ func _pico42b_waves_credit() -> bool:
 	var text_ok := en_in and fr_words and fr_same_tail and order
 	print("pico42b credits EN has sentence ", en_in, " FR has Vagues/MFWAM/Copernicus Marine/GFS-Wave ", fr_words, " FR tail = EN tail ", fr_same_tail, " order ERA5 < waves < NOAA ", order, " ", "OK" if text_ok else "FAIL")
 	ok = ok and text_ok
-	# FR strip source line: same text as EN (no space before the colon), every source name kept.
-	var src_ok := UiStrings.s("hud_source", "fr") == UiStrings.s("hud_source", "en")
+	# FR strip source line: EN text with a narrow no-break space (U+202F) before the colon
+	# (PICO-26 typography), every source name kept.
+	var src_ok := UiStrings.s("hud_source", "fr") == UiStrings.s("hud_source", "en").replace("Source:", "Source\u202f:")
 	for name in ["Open-Meteo.com (CC BY 4.0)", "ERA5/C3S", "NOAA GFS"]:
 		src_ok = src_ok and UiStrings.s("hud_source", "fr").contains(name)
-	print("pico42b FR source line equals EN source line ", src_ok, " ", "OK" if src_ok else "FAIL")
+	print("pico42b FR source line equals EN source line with U+202F before the colon ", src_ok, " ", "OK" if src_ok else "FAIL")
 	ok = ok and src_ok
 	return ok
 
@@ -2000,4 +2006,298 @@ func _pico42b_panel_in_view() -> bool:
 			var good := m_v >= VIEW_MARGIN_PX and m_left >= VIEW_MARGIN_PX and m_right >= VIEW_MARGIN_PX
 			print("pico42b panel in view ", lang, " sun_na=", sun, " rendered lines ", n, " pitch ", "%.0f" % pitch, " font px, mesh height ", "%.0f" % mesh_font, " font px -> backing ", "%.0f" % back_h, " x ", "%.0f" % back_w, " px, margin top/bottom ", "%.1f" % m_v, " px, left ", "%.1f" % m_left, " px, right ", "%.1f" % m_right, " px (min ", VIEW_MARGIN_PX, ") ", "OK" if good else "FAIL")
 			ok = ok and good
+	return ok
+
+
+## ---------------------------------------------------------------- PICO-26 --
+## Soundscape (sound_scape.gd). The constants are design values, see docs/AUDIO.md.
+
+func _pico26_sound_maths() -> bool:
+	var ok := true
+	# Wind: monotonic non-decreasing in TWS, exactly 0 for missing values.
+	var prev := -1.0
+	var mono := true
+	for i in 81:
+		var g := SoundScape.wind_gain(float(i))
+		mono = mono and g >= prev
+		prev = g
+	var wind_missing := true
+	for v in [NAN, INF, -INF, -1.0]:
+		wind_missing = wind_missing and SoundScape.wind_gain(v) == 0.0
+	var wind_ok := mono and wind_missing and SoundScape.wind_gain(0.0) == 0.0 and SoundScape.wind_gain(10.0) > 0.0 and SoundScape.wind_gain(10.0) < SoundScape.wind_gain(25.0)
+	print("pico26 wind gain monotonic ", mono, " exactly 0 for NaN/inf/negative ", wind_missing, " gain(10 kn) ", SoundScape.wind_gain(10.0), " gain(25 kn) ", SoundScape.wind_gain(25.0), " ", "OK" if wind_ok else "FAIL")
+	ok = ok and wind_ok
+	# Water: 0 gain at 0 kn and for missing speed; no Hs modulation when Hs is missing.
+	var water_zero := SoundScape.water_gain(0.0) == 0.0 and SoundScape.water_gain(NAN) == 0.0 and SoundScape.water_gain(-2.0) == 0.0 and SoundScape.water_gain(6.0) > 0.0
+	var wm := true
+	var pw := -1.0
+	for i in 25:
+		var g := SoundScape.water_gain(float(i))
+		wm = wm and g >= pw
+		pw = g
+	var hs_none := true
+	for v in [NAN, INF, -0.5]:
+		hs_none = hs_none and SoundScape.water_hs_factor(v) == 1.0 and SoundScape.water_cutoff(6.0, v) == SoundScape.water_cutoff(6.0, NAN)
+	var hs_used := SoundScape.water_hs_factor(2.0) > 1.0 and SoundScape.water_cutoff(6.0, 2.0) > SoundScape.water_cutoff(6.0, NAN) and SoundScape.water_hs_factor(0.0) == 1.0
+	var water_ok := water_zero and wm and hs_none and hs_used
+	print("pico26 water gain 0 at 0 kn and NaN ", water_zero, " monotonic ", wm, " Hs factor 1.0 and cutoff unchanged when Hs missing ", hs_none, " Hs brightens when present ", hs_used, " ", "OK" if water_ok else "FAIL")
+	ok = ok and water_ok
+	# Rendered silence: missing inputs give exactly 0 samples after the slew; present inputs make sound.
+	var ss := SoundScape.new()
+	ss.set_targets(NAN, 0.0, NAN)
+	var silent := true
+	for blk in 3:
+		var w := ss.render_wind(5512)
+		var h := ss.render_water(5512)
+		for i in w.size():
+			if w[i] != Vector2.ZERO or h[i] != Vector2.ZERO:
+				silent = false
+	ss.set_targets(15.0, 6.0, 1.2)
+	var loud := 0.0
+	for blk in 3:
+		for v in ss.render_wind(5512):
+			loud = maxf(loud, absf(v.x))
+	var water_loud := 0.0
+	for blk in 3:
+		for v in ss.render_water(5512):
+			water_loud = maxf(water_loud, absf(v.x))
+	var render_ok := silent and loud > 0.01 and water_loud > 0.01
+	print("pico26 render: missing TWS/speed -> all samples 0 ", silent, " | 15 kn wind peak ", "%.3f" % loud, " | 6 kn water peak ", "%.3f" % water_loud, " ", "OK" if render_ok else "FAIL")
+	ok = ok and render_ok
+	ss.free()
+	return ok
+
+func _pico26_creaks() -> bool:
+	var ok := true
+	var sea := SeaState.resolve(1.5, 6.0, 250.0)
+	var a := SoundScape.creak_schedule(26, sea, 0.0, 60.0)
+	var b := SoundScape.creak_schedule(26, sea, 0.0, 60.0)
+	var c := SoundScape.creak_schedule(27, sea, 0.0, 60.0)
+	var same := a.size() > 0 and str(a) == str(b)
+	var differs := str(a) != str(c)
+	# One creak per wave period: 60 s / 6 s = 10, give or take the window edge.
+	var count_ok := a.size() >= 9 and a.size() <= 10
+	# The event times sit on the pitch peak of ph = TAU * t / per.
+	var phase_ok := true
+	for ev in a:
+		var ph := TAU * float(ev["t"]) / 6.0
+		phase_ok = phase_ok and absf(sin(ph) - 1.0) < 1e-6 and SoundScape.creak_cycle(ph + 0.01) == int(ev["cycle"])
+	# Windows join without loss or duplication.
+	var w1 := SoundScape.creak_schedule(26, sea, 0.0, 30.0)
+	var w2 := SoundScape.creak_schedule(26, sea, 30.0, 60.0)
+	var join_ok := w1.size() + w2.size() == a.size()
+	var absent := SeaState.resolve(NAN, 6.0, 250.0)
+	var absent2 := SeaState.resolve(1.5, NAN, 250.0)
+	var absent3 := SeaState.resolve(1.5, 6.0, NAN)
+	var empty_ok := SoundScape.creak_schedule(26, absent, 0.0, 60.0).is_empty() and SoundScape.creak_schedule(26, absent2, 0.0, 60.0).is_empty() and SoundScape.creak_schedule(26, absent3, 0.0, 60.0).is_empty()
+	var flat_ok := SoundScape.creak_schedule(26, SeaState.resolve(0.0, 6.0, 250.0), 0.0, 60.0).is_empty()
+	var bigger := float(SoundScape.creak_for_cycle(26, 3, 2.0)["amp"]) > float(SoundScape.creak_for_cycle(26, 3, 0.5)["amp"])
+	var creaks_ok := same and differs and count_ok and phase_ok and join_ok and empty_ok and flat_ok and bigger
+	print("pico26 creaks: seed 26 repeatable ", same, " (", a.size(), " in 60 s at 6 s period) seed 27 differs ", differs, " on the pitch peak ", phase_ok, " windows join ", join_ok, " absent sea -> empty ", empty_ok, " flat sea -> empty ", flat_ok, " amplitude follows Hs ", bigger, " ", "OK" if creaks_ok else "FAIL")
+	ok = ok and creaks_ok
+	# Runtime trigger: a phase that sweeps cycles starts creaks only with a usable sea.
+	var ss := SoundScape.new()
+	var started := 0
+	var ph := 0.0
+	for i in 600:
+		ph += 0.1
+		ss.feed_creaks(sea, ph, 1.5)
+		if not ss._voice.is_empty():
+			started += 1
+			ss.render_creak(8000)
+	var ss2 := SoundScape.new()
+	var started_absent := 0
+	ph = 0.0
+	for i in 600:
+		ph += 0.1
+		ss2.feed_creaks(absent, NAN, NAN)
+		ss2.feed_creaks(absent, ph, 1.5)
+		if not ss2._voice.is_empty():
+			started_absent += 1
+	var rt_ok := started >= 8 and started_absent == 0
+	print("pico26 runtime creak triggers over 60 rad of phase: usable sea ", started, " absent sea ", started_absent, " ", "OK" if rt_ok else "FAIL")
+	ok = ok and rt_ok
+	ss.free()
+	ss2.free()
+	return ok
+
+func _pico26_mute_frames() -> bool:
+	var ss := SoundScape.new()
+	ss.set_targets(18.0, 7.0, 1.5)
+	ss.start_creak(SoundScape.creak_for_cycle(26, 1, 1.5))
+	# Let every layer reach its level first.
+	var pre_peak := 0.0
+	for blk in 2:
+		for v in ss.render_wind(5512):
+			pre_peak = maxf(pre_peak, absf(v.x))
+		ss.render_water(5512)
+	ss.start_creak(SoundScape.creak_for_cycle(26, 2, 1.5))
+	ss.set_muted(true)
+	var fade_n := int(0.2 * SoundScape.MIX_RATE)
+	var all_zero := true
+	var first_nonzero := false
+	var layers := {"wind": ss.render_wind(5512), "water": ss.render_water(5512), "creak": ss.render_creak(5512)}
+	for k in layers:
+		var buf: PackedVector2Array = layers[k]
+		if absf(buf[0].x) > 0.0 and k != "creak":
+			first_nonzero = true
+		for i in range(fade_n, buf.size()):
+			if buf[i] != Vector2.ZERO:
+				all_zero = false
+	# Un-mute restores sound.
+	ss.set_muted(false)
+	ss.start_creak(SoundScape.creak_for_cycle(26, 3, 1.5))
+	var back := 0.0
+	for v in ss.render_wind(5512):
+		back = maxf(back, absf(v.x))
+	var back_c := 0.0
+	for v in ss.render_creak(5512):
+		back_c = maxf(back_c, absf(v.x))
+	var ok := all_zero and pre_peak > 0.01 and first_nonzero and back > 0.01 and back_c > 0.0 and SoundScape.MUTE_FADE_S <= 0.2
+	print("pico26 mute: fade ", SoundScape.MUTE_FADE_S, " s (<= 0.2), frames after ", fade_n, " all 0 on wind, water and creak ", all_zero, ", sound before ", "%.3f" % pre_peak, ", un-mute restores wind ", "%.3f" % back, " ", "OK" if ok else "FAIL")
+	ss.free()
+	return ok
+
+func _pico26_scene() -> bool:
+	var ok := true
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	var m: Node = packed.instantiate()
+	root.add_child(m)
+	var sound: SoundScape = m.get("sound") as SoundScape
+	if sound == null:
+		print("FAIL pico26 main has no SoundScape")
+		m.queue_free()
+		return false
+	# Player budget: at most 3, mix rate <= 22 050 Hz, buffer <= 0.25 s, 3D on named anchors.
+	var all_players: Array[Node] = []
+	all_players.append_array(m.find_children("*", "AudioStreamPlayer", true, false))
+	all_players.append_array(m.find_children("*", "AudioStreamPlayer3D", true, false))
+	var budget_ok := all_players.size() == sound.player_count() and sound.player_count() <= SoundScape.MAX_PLAYERS
+	for p in all_players:
+		var stream: AudioStreamGenerator = p.get("stream") as AudioStreamGenerator
+		var s_ok := stream != null and stream.mix_rate <= 22050.0 and stream.buffer_length <= 0.25
+		budget_ok = budget_ok and s_ok
+	var anchors_ok := sound.water_player.get_parent().name == "Bridgedeck" and sound.creak_player.get_parent().name == "Hull_Port"
+	print("pico26 players ", all_players.size(), " (max ", SoundScape.MAX_PLAYERS, "), mix rate <= 22050 Hz, buffer <= 0.25 s: ", budget_ok, ", water on ", sound.water_player.get_parent().name, ", creaks on ", sound.creak_player.get_parent().name, " ", "OK" if (budget_ok and anchors_ok) else "FAIL")
+	ok = ok and budget_ok and anchors_ok
+	# No audio file is shipped.
+	var audio_files := 0
+	for ext in ["wav", "ogg", "mp3", "flac", "opus"]:
+		audio_files += _pico26_count_ext("res://", ext)
+	print("pico26 audio files in the project: ", audio_files, " ", "OK" if audio_files == 0 else "FAIL")
+	ok = ok and audio_files == 0
+	# toggle_mute: key M, a gamepad button no other action uses.
+	var has_key := false
+	var pad_button := -1
+	var pad_shared := false
+	if InputMap.has_action("toggle_mute"):
+		for ev in InputMap.action_get_events("toggle_mute"):
+			if ev is InputEventKey and (ev as InputEventKey).keycode == KEY_M:
+				has_key = true
+			if ev is InputEventJoypadButton:
+				pad_button = (ev as InputEventJoypadButton).button_index
+	for act in InputMap.get_actions():
+		if act == "toggle_mute":
+			continue
+		for ev in InputMap.action_get_events(act):
+			if ev is InputEventJoypadButton and (ev as InputEventJoypadButton).button_index == pad_button:
+				pad_shared = true
+			# Godot's own ui_focus_mode is Ctrl+M; only an unmodified M conflicts.
+			if ev is InputEventKey and (ev as InputEventKey).keycode == KEY_M and not (ev as InputEventKey).is_command_or_control_pressed() and not (ev as InputEventKey).alt_pressed and not (ev as InputEventKey).shift_pressed:
+				pad_shared = true
+	var input_ok := has_key and pad_button >= 0 and not pad_shared
+	print("pico26 toggle_mute action: key M ", has_key, ", gamepad button ", pad_button, " (Back/View), key M and button unused by other actions (Godot ui_* included) ", not pad_shared, " ", "OK" if input_ok else "FAIL")
+	ok = ok and input_ok
+	# Key (InputMap action), gamepad action and XR (right-hand select_button) all toggle; left select does not.
+	var start := sound.muted
+	var act_ev := InputEventAction.new()
+	act_ev.action = "toggle_mute"
+	act_ev.pressed = true
+	m.call("_unhandled_input", act_ev)
+	var after_key: bool = sound.muted
+	m.call("_on_xr_button", "select_button", "left_hand")
+	var after_left: bool = sound.muted
+	m.call("_on_xr_button", "select_button", "right_hand")
+	var after_xr: bool = sound.muted
+	var toggle_ok := (not start) and after_key and after_left and not after_xr
+	print("pico26 toggle: action -> muted ", after_key, ", left select leaves it ", after_left, ", right select toggles back ", after_xr, " ", "OK" if toggle_ok else "FAIL")
+	ok = ok and toggle_ok
+	# Mute persists across a date change and while Credits are open, and shows on the HUD in EN and FR.
+	sound.set_muted(true)
+	m.call("_load_index", 1)
+	m.call("_toggle_credits")
+	m.call("_process", 0.016)
+	var persists: bool = sound.muted
+	m.call("_toggle_credits")
+	var hud_ok := true
+	for l in ["en", "fr"]:
+		m.set("lang", l)
+		m.call("_process", 0.016)
+		var aux: Label3D = (m.get("hud_panel") as RefCounted).get("aux") as Label3D
+		var want := UiStrings.s("sound_off", l)
+		hud_ok = hud_ok and want != "" and aux.text.contains(want)
+	sound.set_muted(false)
+	m.call("_process", 0.016)
+	var aux2: Label3D = (m.get("hud_panel") as RefCounted).get("aux") as Label3D
+	var gone := not aux2.text.contains(UiStrings.s("sound_off", "fr"))
+	var persist_ok := persists and hud_ok and gone
+	print("pico26 mute persists over a date change and Credits ", persists, ", HUD shows Sound off / Son coupé ", hud_ok, ", hidden when sound is on ", gone, " ", "OK" if persist_ok else "FAIL")
+	ok = ok and persist_ok
+	m.queue_free()
+	return ok
+
+func _pico26_count_ext(dir_path: String, ext: String) -> int:
+	var n := 0
+	var d := DirAccess.open(dir_path)
+	if d == null:
+		return 0
+	for f in d.get_files():
+		if f.get_extension().to_lower() == ext:
+			n += 1
+	for sub in d.get_directories():
+		if sub == ".godot" or sub == "addons":
+			continue
+		n += _pico26_count_ext(dir_path.path_join(sub), ext)
+	return n
+
+const STRIP_MIN_MARGIN_PX := 8.0
+
+func _pico26_strings_and_strip() -> bool:
+	var ok := true
+	var miss := 0
+	for k in ["sound_off", "hud_hint_more", "hud_source"]:
+		for l in ["en", "fr"]:
+			if UiStrings.s(k, l).strip_edges() == "":
+				miss += 1
+	var es := UiStrings.s("sound_off", "en") == "Sound off" and UiStrings.s("sound_off", "fr") == "Son coupé"
+	var keys_ok := UiStrings.s("hud_hint_more", "en").contains("M sound") and UiStrings.s("hud_hint_more", "fr").contains("M son")
+	var src_fr := UiStrings.s("hud_source", "fr")
+	var nnbsp := src_fr.begins_with("Source\u202f: ") and not src_fr.begins_with("Source :") and not src_fr.contains("\u00a0")
+	var str_ok := miss == 0 and es and keys_ok and nnbsp
+	print("pico26 strings EN/FR present ", miss == 0, " Sound off / Son coupé ", es, " help line names M ", keys_ok, " FR source line has U+202F before the colon ", nnbsp, " ", "OK" if str_ok else "FAIL")
+	ok = ok and str_ok
+	# Strip width: every HUD line (strip body, aux block) stays inside the 1920 px frame with the margin,
+	# measured as in the PICO-42b check (desktop camera, 75 deg, HUD at 1.5 m). Includes the new help line
+	# and the Sound off line.
+	var px_per_m := VIEW_H_PX / (2.0 * 1.5 * tan(deg_to_rad(VIEW_FOV_DEG / 2.0)))
+	var s_px := HudPanel.STRIP_PIXEL_SIZE * px_per_m
+	var font := ThemeDB.fallback_font
+	var widest := 0.0
+	var widest_line := ""
+	for l in ["en", "fr"]:
+		var lines: PackedStringArray = []
+		var st: Dictionary = HudPanel.strip(l, {"mode_label": "x", "date": "2026-12-10", "sim_s": 0.0, "tws": 12.3, "gust": 15.4, "wdir": 270.0, "hs": 1.2, "wvper": 6.0, "wvdir": 250.0, "speed_kn": 7.5, "progress_nm": 4.0, "leg_nm": 60.0, "sun_na": true, "extra": PackedStringArray([UiStrings.s("sound_off", l)])})
+		lines.append_array(str(st["body"]).split("\n"))
+		lines.append_array(str(st["aux"]).split("\n"))
+		for line in lines:
+			var w := font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, HudPanel.STRIP_FONT_SIZE).x * s_px
+			if w > widest:
+				widest = w
+				widest_line = line
+	var margin := (VIEW_W_PX - widest) / 2.0
+	# The strip is one unwrapped line, so the check is that no HUD line leaves the frame. The source line
+	# was already about 13 px from each edge in EN; U+202F costs the FR line about 4 px more per side.
+	var width_ok := margin >= STRIP_MIN_MARGIN_PX
+	print("pico26 strip width: widest HUD line ", "%.0f" % widest, " px of 1920, margin each side ", "%.1f" % margin, " px (min ", STRIP_MIN_MARGIN_PX, ") [", widest_line, "] ", "OK" if width_ok else "FAIL")
+	ok = ok and width_ok
 	return ok

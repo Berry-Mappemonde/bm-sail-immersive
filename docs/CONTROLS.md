@@ -14,6 +14,7 @@ Code: `godot/scripts/helm_input.gd` (`HelmInput`, pure state, no nodes). Wiring:
 | `sheet_out` | Ease the sheet (boom out) | Choquer l'écoute |
 | `helm_centre` | Centre the helm (back to the course, smoothly) | Barre au centre |
 | `toggle_autopilot` | Autopilot on/off | Pilote auto marche/arrêt |
+| `toggle_mute` | Sound on/off (PICO-26) | Son marche/coupé (PICO-26) |
 
 ## Bindings per device
 
@@ -25,12 +26,13 @@ Code: `godot/scripts/helm_input.gd` (`HelmInput`, pure state, no nodes). Wiring:
 | `sheet_out` | S | left trigger (`JOY_AXIS_TRIGGER_LEFT`) | `trigger`, left hand |
 | `helm_centre` | C | left stick click (`JOY_BUTTON_LEFT_STICK`) | `primary_click` (thumbstick click), right hand |
 | `toggle_autopilot` | P | Y (`JOY_BUTTON_Y`) | `primary_click` (thumbstick click), left hand |
+| `toggle_mute` | M (by keycode, so M on AZERTY too) | Back / View (`JOY_BUTTON_BACK`, button 4) | `select_button`, right hand (PICO 4 profile: `/user/hand/right/input/system/click`), see PICO-26 below |
 
 Keys are bound by `physical_keycode`, which is a key position. The positions are A, D, W and S on a QWERTY layout and Q, D, Z and S on an AZERTY layout.
 
 On the PICO 4 controller profile (`/interaction_profiles/bytedance/pico4_controller`) the default action map binds `primary` to `input/thumbstick`, `primary_click` to `input/thumbstick/click` and `trigger` to `input/trigger/value`. These component paths are listed for `pico4_controller` in the Khronos `XR_BD_controller_interaction` source. The grip (`grip_click`) still switches the language, and A/X and B/Y still change the date. The squeeze is not used for the sheet, because it already switches the language.
 
-Other keys (unchanged except the date): B / N previous / next baked date (were ← / →, now the helm), L FR/EN, K Credits panel (PICO-42), Space pause, `[` / `]` voyage time scale, Shift+F3 performance overlay (debug builds).
+Other keys (unchanged except the date): B / N previous / next baked date (were ← / →, now the helm), L FR/EN, K Credits panel (PICO-42), M sound on/off (PICO-26), Space pause, `[` / `]` voyage time scale, Shift+F3 performance overlay (debug builds).
 
 **Hand tracking and eye input are not supported in v1.** The `godot_openxr_vendors` manual documents hand tracking only for Meta and eye tracking only for Android XR. It has no PICO hand or eye input page. `xr/openxr/extensions/hand_tracking` and `eye_gaze_interaction` stay `false`, and no manifest or permission flag is changed (office hour 9 Dec).
 
@@ -120,3 +122,13 @@ Layout: the secondary block, the banner and the strip are stacked from the top o
 Credits panel placement: it is put at the eye position with the camera's orientation, 1.5 m ahead along the camera's forward axis, and stays attached to the boat (world-locked). While it is open the HUD labels behind it (strip, banner, secondary block) are hidden. In French the NOAA credit has a manual line break before the second `NOAA`, so the second line starts with a capital.
 
 Derivation of the self-test threshold: cap height (screen px) = K × font_size × pixel_size / distance_m, with K = 502 fixed by the earlier measurement (strip font 84, pixel 0.0016, 1.5 m → 45 px: K = 45 × 1.5 / (84 × 0.0016)). 4.3 % of 1080 = 46.44 px, so font_size × pixel_size / distance_m must be at least 0.0925 m. The self-test `_pico42_legibility` checks the strip, the banner, the secondary block and the Credits panel. The headset view stays [EMU].
+
+## PICO-26 mute
+
+Details of the sound: `docs/AUDIO.md`. One new InputMap action, `toggle_mute`, in `godot/project.godot`: key M (bound by `keycode`, so it stays M on an AZERTY keyboard; Godot's own `ui_focus_mode` is Ctrl+M, which is not the same event) and the gamepad Back / View button (`JOY_BUTTON_BACK`, button 4). The other actions use buttons 7 (left stick click) and 3 (Y); Godot's built-in `ui_*` actions use 2, 3 and 11 to 14. The self-test `_pico26_scene` checks that neither M nor button 4 is shared.
+
+**XR controller input chosen: the right hand's `select_button`.** The OpenXR action map is unchanged. The PICO 4 controller has no spare physical button: A/X and B/Y change the date, the thumbstick clicks centre the helm and toggle the autopilot, the grip switches the language, the triggers set the sheet, and the left menu button toggles Credits. `select_button` is an action of the existing map, bound on the `pico4_controller` profile to `/user/hand/left/input/system/click` and `/user/hand/right/input/system/click`. `main.gd` used it only as the second half of the debug chord (menu + select on one controller, `perf_probe.gd`). The right menu button is not bound on that profile, so that chord can only be made on the left hand. PICO-26 therefore keeps the left `select_button` as the chord half and uses the right one alone as the mute toggle. No existing binding is remapped. **[EMU] Whether the PICO system delivers the right system button to the app is not verified**: on many headsets the system button is reserved. If it is not delivered, XR users have no mute input until a spare one is chosen; keyboard and gamepad work.
+
+Behaviour: one press toggles. All three layers fade to exactly 0 in 0.15 s (limit 0.2 s) and come back in the same time. The state is kept in `SoundScape`, so it survives a date change (`_apply_date` does not touch it) and the Credits panel. While muted the secondary HUD block shows `Sound off` / `Son coupé`; the help line names the key: `M sound` / `M son` (`docs/screenshots/pico-26-hud-en-muted.png`, `pico-26-hud-fr-muted.png`).
+
+The FR source line now reads `Source :` with U+202F (narrow no-break space) before the colon. The default font draws it (see the FR capture). The widest HUD line, that source line, is 1901 px wide on the 1920 px capture (about 10 px from each edge; the EN line is about 13 px); the self-test `_pico26_strings_and_strip` requires at least 8 px.

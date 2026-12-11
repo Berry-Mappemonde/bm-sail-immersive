@@ -4,9 +4,9 @@ extends Node3D
 ## source, mode and date are ALWAYS on screen. No data is invented: missing -> "n/a".
 ##
 ## Desktop / emulator-without-XR keys:  B/N = previous/next baked departure date,
-## L = FR/EN, Space = pause, [ / ] = voyage time scale.
+## L = FR/EN, M = sound on/off (PICO-26), Space = pause, [ / ] = voyage time scale.
 ## PICO-31 date list (world-locked): comma toggles, period / slash highlight, Enter chooses. XR: A/B = next/previous date,
-## grip = language. Debug builds: Shift+F3, or menu+select on one controller,
+## grip = language, right system button (select_button) = sound on/off. Debug builds: Shift+F3, or menu+select on one controller,
 ## toggles the performance overlay (hidden until then). See docs/PERF.md.
 ## Helm and sheet (PICO-41, helm_input.gd): A/D or ←/→ helm, W/S sheet, C centre,
 ## P autopilot; gamepad and XR bindings in docs/CONTROLS.md.
@@ -50,9 +50,7 @@ var selected_date := ""
 var no_data := false
 var shown_label_en := ""
 var shown_label_fr := ""
-var wind_player: AudioStreamPlayer
-var wind_gen: AudioStreamGeneratorPlayback
-var _lp := 0.0
+var sound: SoundScape   # PICO-26 generated soundscape and mute (sound_scape.gd)
 var _heading := 0.0
 var _boat_speed_kn := NAN
 var _heel_deg := NAN
@@ -171,7 +169,12 @@ func _on_xr_button(name: String, hand: String) -> void:
 			if hand == "left_hand":
 				_menu_chord = false
 		"select_button":
-			_menu_chord = true
+			# PICO-26: the right hand's select button is the mute toggle (no chord on that
+			# hand: right menu is not bound on the PICO 4 profile). Left stays the chord.
+			if hand == "right_hand":
+				_toggle_mute()
+			else:
+				_menu_chord = true
 		"primary_click":
 			if hand == "right_hand":
 				helm.centre()
@@ -201,27 +204,14 @@ func _xr_axes() -> Vector2:
 
 # ---------------------------------------------------------------- audio --
 func _build_audio() -> void:
-	# Home-made wind/sea noise (CC0): filtered white noise, gain and cutoff follow the real TWS.
-	var gen := AudioStreamGenerator.new()
-	gen.mix_rate = 22050.0
-	gen.buffer_length = 0.25
-	wind_player = AudioStreamPlayer.new()
-	wind_player.stream = gen
-	add_child(wind_player)
-	wind_player.play()
-	wind_gen = wind_player.get_stream_playback()
+	# PICO-26: three generated layers (wind, water, creaks), see sound_scape.gd and docs/AUDIO.md.
+	sound = SoundScape.new()
+	sound.name = "SoundScape"
+	add_child(sound)
+	sound.attach(boat)
 
-func _fill_audio(tws_kn: float) -> void:
-	if wind_gen == null:
-		return
-	var tws := 0.0 if is_nan(tws_kn) else tws_kn
-	var cutoff := clampf(0.02 + tws / 60.0, 0.02, 0.5)
-	var gain := clampf(0.03 + tws / 50.0, 0.03, 0.6)
-	var n := wind_gen.get_frames_available()
-	for i in n:
-		_lp += (randf_range(-1.0, 1.0) - _lp) * cutoff
-		var s := _lp * gain
-		wind_gen.push_frame(Vector2(s, s))
+func _toggle_mute() -> void:
+	sound.toggle_muted()
 
 # ----------------------------------------------------------------- data --
 func _load_index(i: int) -> void:
@@ -310,6 +300,9 @@ func _unhandled_input(ev: InputEvent) -> void:
 	if ev.is_action_pressed("toggle_autopilot"):
 		helm.toggle_autopilot()
 		return
+	if ev.is_action_pressed("toggle_mute"):
+		_toggle_mute()
+		return
 	if ev is InputEventKey and ev.pressed and not ev.echo:
 		match ev.keycode:
 			KEY_N: _load_index(file_idx + 1)
@@ -349,6 +342,7 @@ func _process(dt: float) -> void:
 		_push_sun()
 		if sail_wake != null:
 			sail_wake.apply(NAN, true, NAN, {"absent": true}, NAN)
+		sound.update(NAN, NAN, NAN, {"absent": true}, NAN)
 		_update_hud(NAN, NAN, NAN, NAN, NAN, NAN, NAN)
 		return
 	var hour := sim_s / 3600.0
@@ -407,6 +401,7 @@ func _process(dt: float) -> void:
 	# it is finite and strictly positive (a period of 0 would make the phase NaN).
 	var sea := SeaState.resolve(hs, wvper, wvdir)
 	var per: float = float(sea["per"])
+	var ph := NAN   # wave phase, also the creak trigger (sound_scape.gd); NaN = no wave motion
 	if bool(sea["absent"]) or not is_finite(per) or per <= 0.0:
 		boat.rotation.x = 0.0
 		boat.rotation.z = 0.0
@@ -414,7 +409,7 @@ func _process(dt: float) -> void:
 	else:
 		var h: float = float(sea["hs"])
 		var rel := deg_to_rad(float(sea["dir"]) - _heading)
-		var ph := TAU * scene_t / per
+		ph = TAU * scene_t / per
 		boat.rotation.x = sin(ph) * deg_to_rad(1.6 * h) * absf(cos(rel))
 		boat.rotation.z = sin(ph + 1.2) * deg_to_rad(1.8 * h) * absf(sin(rel))
 		boat.position.y = sin(ph) * 0.35 * h
@@ -431,7 +426,7 @@ func _process(dt: float) -> void:
 		var boom_now := helm.boom_deg(_trim_target) if is_finite(twa) else NAN
 		sail_wake.apply(boom_now, twa < 0.0, _boat_speed_kn, sea, _heel_deg)
 
-	_fill_audio(tws)
+	sound.update(tws, _boat_speed_kn, hs, sea, ph)
 	_update_hud(tws, wdir, gust, hs, wvdir, wvper, twa)
 
 ## Active baked sample: voyage seconds and the leg position at progress_nm.
@@ -451,6 +446,8 @@ func _update_hud(tws: float, wdir: float, gust: float, hs: float, wvdir: float, 
 	var extra: PackedStringArray = []
 	extra.append(BoatPhysics.hud_motion_line(lang, _heel_deg, _leeway_deg))
 	extra.append(helm.helm_line(lang) + "  ·  " + HelmInput.trim_line(lang, helm.trim_state(_trim_target)))
+	if sound != null and sound.is_muted():
+		extra.append(UiStrings.s("sound_off", lang))
 	var sun_na := sky_sun != null and sky_sun.is_na
 	var shown := HudPanel.strip(lang, {
 		"mode_label": t, "date": dep_shown, "sim_s": sim_s,

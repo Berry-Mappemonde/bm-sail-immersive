@@ -22,15 +22,19 @@ const TABLE := {
 	},
 	"hud_source": {
 		"en": "Source: Open-Meteo.com (CC BY 4.0) · ERA5/C3S · NOAA GFS",
-		"fr": "Source: Open-Meteo.com (CC BY 4.0) · ERA5/C3S · NOAA GFS",
+		"fr": "Source\u202f: Open-Meteo.com (CC BY 4.0) · ERA5/C3S · NOAA GFS",   # U+202F narrow no-break space before the colon (PICO-26)
 	},
 	"hud_hint_keys": {
 		"en": "[A/D helm · W/S sheet · C centre · P autopilot]",
 		"fr": "[A/D barre · W/S écoute · C centre · P pilote]",
 	},
 	"hud_hint_more": {
-		"en": "[B/N date · , list · L FR/EN · K credits]",
-		"fr": "[B/N date · , liste · L FR/EN · K crédits]",
+		"en": "[B/N date · , list · L FR/EN · K credits · M sound]",
+		"fr": "[B/N date · , liste · L FR/EN · K crédits · M son]",
+	},
+	"sound_off": {
+		"en": "Sound off",
+		"fr": "Son coupé",
 	},
 	"hud_no_mode": {
 		"en": "n/a",
