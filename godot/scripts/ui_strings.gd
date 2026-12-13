@@ -1,6 +1,7 @@
 class_name UiStrings
 extends RefCounted
 ## PICO-42: one EN/FR table for the visible HUD, date-list and Credits strings.
+## PICO-43 adds the port diagnostics panel strings (port_*) and hud_at_port.
 ## No value is invented here: only fixed labels and credit wording that already
 ## stand in docs/DATA_SOURCES.md, THIRD_PARTY_LICENSES, ASSETS.md and SkySun.
 ## Strings that other scripts already own in both languages (sea line in
@@ -25,8 +26,8 @@ const TABLE := {
 		"fr": "Source\u202f: Open-Meteo.com (CC BY 4.0) · ERA5/C3S · NOAA GFS",   # U+202F narrow no-break space before the colon (PICO-26)
 	},
 	"hud_hint_keys": {
-		"en": "[A/D helm · W/S sheet · C centre · P autopilot]",
-		"fr": "[A/D barre · W/S écoute · C centre · P pilote]",
+		"en": "[A/D helm · W/S sheet · C centre · P autopilot · O port]",
+		"fr": "[A/D barre · W/S écoute · C centre · P pilote · O port]",
 	},
 	"hud_hint_more": {
 		"en": "[B/N date · , list · L FR/EN · K credits · M sound]",
@@ -59,6 +60,54 @@ const TABLE := {
 	"stale": {
 		"en": "Forecast date has passed · shown as a replay",
 		"fr": "Date de prévision passée · affichée comme un rejeu",
+	},
+	"port_title": {
+		"en": "Stopped at port: %s",
+		"fr": "À l'arrêt au port : %s",
+	},
+	"port_coords": {
+		"en": "Lat %s · Lon %s (route GeoJSON)",
+		"fr": "Lat %s · Lon %s (GeoJSON de la route)",
+	},
+	"port_leg": {
+		"en": "Leg: %s · %s nm (great circle)",
+		"fr": "Étape : %s · %s nm (orthodromie)",
+	},
+	"port_leg_na": {
+		"en": "Leg: n/a",
+		"fr": "Étape : n/a",
+	},
+	"port_route_source": {
+		"en": "Route: NAVIGUIDE route GeoJSON @%s · %s",
+		"fr": "Route : GeoJSON NAVIGUIDE @%s · %s",
+	},
+	"port_weather": {
+		"en": "Weather: %s · %s · t+%02d h",
+		"fr": "Météo : %s · %s · t+%02d h",
+	},
+	"port_weather_na": {
+		"en": "Weather: n/a (no baked weather covers this port)",
+		"fr": "Météo : n/a (aucune météo enregistrée ne couvre ce port)",
+	},
+	"port_waves": {
+		"en": "Waves %s m, %s s from %s°",
+		"fr": "Vagues %s m, %s s de %s°",
+	},
+	"port_wind_na": {
+		"en": "Wind n/a · Waves n/a",
+		"fr": "Vent n/a · Vagues n/a",
+	},
+	"port_weather_source": {
+		"en": "Weather source: %s",
+		"fr": "Source météo : %s",
+	},
+	"port_hint": {
+		"en": "[O cast off · J next port · I hide]",
+		"fr": "[O larguer · J port suivant · I masquer]",
+	},
+	"hud_at_port": {
+		"en": "Stopped at port · I port info",
+		"fr": "À l'arrêt au port · I infos escale",
 	},
 	"credits_title": {
 		"en": "Credits",

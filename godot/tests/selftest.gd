@@ -49,6 +49,10 @@ func _finish() -> void:
 	_ok = _pico26_mute_frames() and _ok
 	_ok = _pico26_scene() and _ok
 	_ok = _pico26_strings_and_strip() and _ok
+	_ok = _pico43_catalogue() and _ok
+	_ok = _pico43_hidden_while_sailing() and _ok
+	_ok = _pico43_out_of_coverage() and _ok
+	_ok = _pico43_strings_legibility() and _ok
 	print("SELFTEST ", "PASS" if _ok else "FAIL")
 	quit(0 if _ok else 1)
 
@@ -2301,3 +2305,263 @@ func _pico26_strings_and_strip() -> bool:
 	print("pico26 strip width: widest HUD line ", "%.0f" % widest, " px of 1920, margin each side ", "%.1f" % margin, " px (min ", STRIP_MIN_MARGIN_PX, ") [", widest_line, "] ", "OK" if width_ok else "FAIL")
 	ok = ok and width_ok
 	return ok
+
+## ---------------------------------------------------------------- PICO-43 --
+## Route catalogue, stopped-at-port state and the port-only diagnostics panel
+## (route_stops.gd, docs/ROUTES.md).
+
+func _pico43_key(m: Node, code: Key) -> void:
+	var ev := InputEventKey.new()
+	ev.keycode = code
+	ev.pressed = true
+	m.call("_unhandled_input", ev)
+
+func _pico43_catalogue() -> bool:
+	var ok := true
+	var r := RouteStops.new()
+	var loaded := r.load_file(RouteStops.CATALOGUE_PATH)
+	var doc := _read_json(RouteStops.CATALOGUE_PATH)
+	ok = _provenance_ok(doc, "routes-naviguide.json") and ok
+	var counts_ok := loaded and r.legs.size() == int(doc.get("leg_count", -1)) and r.ports.size() == int(doc.get("port_count", -1)) and r.waypoints.size() == int(doc.get("waypoint_count", -1))
+	counts_ok = counts_ok and r.legs.size() > 0 and r.ports.size() > 0 and str(doc.get("schema", "")) == "bm-sail-routes/1" and str(doc.get("mode", "")) == "route"
+	counts_ok = counts_ok and str(doc.get("source", "")).contains("@81369d7") and str(doc.get("licence", "")) == "MIT/Apache-2.0"
+	print("pico43 catalogue loaded ", loaded, " legs ", r.legs.size(), " ports ", r.ports.size(), " waypoints ", r.waypoints.size(), " schema bm-sail-routes/1, source @81369d7, MIT/Apache-2.0 ", "OK" if counts_ok else "FAIL")
+	ok = ok and counts_ok
+	# Every port is an escale waypoint with the same name and the same [lon, lat].
+	var ports_ok := true
+	for p in r.ports:
+		var pd: Dictionary = p
+		var wp: Dictionary = r.waypoints[int(pd["waypoint_index"])]
+		var same := str(wp["name"]) == str(pd["name"]) and str(wp["point_type"]) == "escale"
+		same = same and (wp["coordinates"] as Array) == (pd["coordinates"] as Array)
+		same = same and float(str(pd["lat_text"])) == RouteStops.port_lat(pd) and float(str(pd["lon_text"])) == RouteStops.port_lon(pd)
+		ports_ok = ports_ok and same
+	var lr: Dictionary = r.ports[0]
+	ports_ok = ports_ok and str(lr["name"]) == "La Rochelle" and str(lr["lat_text"]) == "46.1541" and str(lr["lon_text"]) == "-1.167"
+	print("pico43 ports are cited escale waypoints (name, point_type, [lon, lat] identical; port 0 La Rochelle 46.1541, -1.167) ", "OK" if ports_ok else "FAIL")
+	ok = ok and ports_ok
+	# Great-circle lengths recomputed here from the stored coordinates.
+	var worst := 0.0
+	for l in r.legs:
+		var ld: Dictionary = l
+		var cs: Array = ld["coordinates"]
+		var sum := 0.0
+		for i in range(cs.size() - 1):
+			var a: Array = cs[i]
+			var b: Array = cs[i + 1]
+			sum += RouteStops.hav_nm(float(a[0]), float(a[1]), float(b[0]), float(b[1]))
+		worst = maxf(worst, absf(sum - float(ld["length_nm"])))
+	var len_ok := worst <= 0.051
+	print("pico43 leg lengths: haversine R 3440.065 nm recomputed for ", r.legs.size(), " legs, worst difference ", "%.3f" % worst, " nm (<= 0.05, file rounds to 0.1) ", "OK" if len_ok else "FAIL")
+	ok = ok and len_ok
+	return ok
+
+func _pico43_hidden_while_sailing() -> bool:
+	var ok := true
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	var m: Node = packed.instantiate()
+	root.add_child(m)
+	var route: RouteStops = m.get("route") as RouteStops
+	var hud: Label3D = m.get("hud") as Label3D
+	if route == null or route.root == null:
+		print("FAIL pico43 main has no RouteStops panel")
+		m.queue_free()
+		return false
+	m.call("_process", 0.016)
+	var underway := not route.at_port and not route.root.visible
+	_pico43_key(m, KEY_I)
+	m.call("_process", 0.016)
+	var after_key := route.root.visible
+	route.request_panel(true)
+	var after_request := route.root.visible or route.panel_visible()
+	route.toggle_panel()
+	var after_toggle1 := route.root.visible or route.panel_visible()
+	route.toggle_panel()
+	var after_toggle2 := route.root.visible or route.panel_visible()
+	route.panel_open = true   # forced flag: the frame update must still hide it underway
+	m.call("_process", 0.016)
+	var after_forced := route.root.visible or route.panel_visible()
+	var hidden_ok := underway and not after_key and not after_request and not after_toggle1 and not after_toggle2 and not after_forced and hud.visible
+	print("pico43 hidden while sailing: at_port ", route.at_port, ", panel visible ", route.root.visible, "; I key underway -> visible ", after_key, ", request_panel(true) -> ", after_request, ", toggle_panel x2 -> ", after_toggle1, " / ", after_toggle2, ", forced panel_open + frame -> ", after_forced, ", HUD shown ", hud.visible, " ", "OK" if hidden_ok else "FAIL")
+	ok = ok and hidden_ok
+	# Stop at the port (O): panel visible, boat held, exact coordinates, source, baked values.
+	var nm0 := float(m.get("progress_nm"))
+	_pico43_key(m, KEY_O)
+	for _i in 5:
+		m.call("_process", 0.016)
+	var nm1 := float(m.get("progress_nm"))
+	var spd := float(m.get("_boat_speed_kn"))
+	var sim_h := float(m.get("sim_s")) / 3600.0
+	var txt := route.label.text
+	var port := route.active_port()
+	var leg := route.active_leg()
+	var store: WeatherStore = m.get("store") as WeatherStore
+	var lang := str(m.get("lang"))
+	var w := RouteStops.weather_at_port(store, port, sim_h)
+	var wind_line := UiStrings.s("hud_wind", lang) % [HudPanel.fmt(store.at(0.0, sim_h, "wind_speed_10m")), HudPanel.fmt(store.at(0.0, sim_h, "wind_gusts_10m")), HudPanel.fmt(store.at(0.0, sim_h, "wind_direction_10m"), 0)]
+	var shown := route.at_port and route.root.visible and not hud.visible
+	var held := nm1 == nm0 and spd == 0.0
+	var content := txt.contains(str(port["name"])) and txt.contains("46.1541") and txt.contains("-1.167") and route.source_label().contains("@81369d7") and txt.contains("@81369d7 · MIT/Apache-2.0")
+	content = content and txt.contains(RouteStops.leg_display(leg)) and txt.contains(HudPanel.fmt(float(leg["length_nm"]), 1))
+	content = content and bool(w["covered"]) and float(w["sample_nm"]) == 0.0 and txt.contains(wind_line) and txt.contains(str(store.data.get("source", ""))) and txt.contains(store.departure_date())
+	print("pico43 stopped at port: at_port ", route.at_port, ", panel visible ", route.root.visible, ", HUD hidden ", not hud.visible, "; boat held (nm ", "%.4f" % nm0, " -> ", "%.4f" % nm1, ", speed ", spd, " kn); text has ", port["name"], " 46.1541 / -1.167, route source, leg ", RouteStops.leg_display(leg), " ", HudPanel.fmt(float(leg["length_nm"]), 1), " nm, baked sample nm ", w["sample_nm"], " [", wind_line, "] ", "OK" if (shown and held and content) else "FAIL")
+	ok = ok and shown and held and content
+	# I hides and shows it again while stopped; the HUD then names the port.
+	_pico43_key(m, KEY_I)
+	m.call("_process", 0.016)
+	var aux: Label3D = (m.get("hud_panel") as RefCounted).get("aux") as Label3D
+	var hid := not route.root.visible and hud.visible and aux.text.contains(UiStrings.s("hud_at_port", lang))
+	_pico43_key(m, KEY_I)
+	m.call("_process", 0.016)
+	var back := route.root.visible
+	# Credits (K) at port: the port panel steps back behind it.
+	m.call("_toggle_credits")
+	m.call("_process", 0.016)
+	var behind := not route.root.visible
+	m.call("_toggle_credits")
+	m.call("_process", 0.016)
+	var after_credits := route.root.visible
+	# Cast off (O): hidden, and I underway keeps it hidden.
+	_pico43_key(m, KEY_O)
+	m.call("_process", 0.016)
+	var off := not route.at_port and not route.root.visible
+	_pico43_key(m, KEY_I)
+	m.call("_process", 0.016)
+	var off2 := not route.root.visible and not route.panel_visible()
+	var cycle_ok := hid and back and behind and after_credits and off and off2
+	print("pico43 at port I hides ", hid, " (HUD shows \"", UiStrings.s("hud_at_port", lang), "\"), I shows ", back, ", behind Credits ", behind, ", back after Credits ", after_credits, "; O cast off -> hidden ", off, ", I underway after cast off -> hidden ", off2, " ", "OK" if cycle_ok else "FAIL")
+	ok = ok and cycle_ok
+	m.queue_free()
+	return ok
+
+func _pico43_out_of_coverage() -> bool:
+	var ok := true
+	var r := RouteStops.new()
+	r.load_file(RouteStops.CATALOGUE_PATH)
+	for f in WeatherStore.list_baked():
+		var s := WeatherStore.new()
+		s.load_file(f)
+		var b := RouteStops.weather_bbox(s.data)
+		var inside: PackedStringArray = []
+		var file_ok := bool(b["ok"])
+		for p in r.ports:
+			var pd: Dictionary = p
+			var w := RouteStops.weather_at_port(s, pd, 0.0)
+			var lat := RouteStops.port_lat(pd)
+			var lon := RouteStops.port_lon(pd)
+			var in_box := lat >= float(b["lat_min"]) and lat <= float(b["lat_max"]) and lon >= float(b["lon_min"]) and lon <= float(b["lon_max"])
+			if bool(w["covered"]):
+				inside.append(str(pd["name"]))
+			file_ok = file_ok and bool(w["covered"]) == in_box
+			if not bool(w["covered"]):
+				for k in ["tws", "gust", "wdir", "hs", "wvper", "wvdir"]:
+					file_ok = file_ok and is_nan(float(w[k]))
+		print("pico43 coverage ", f.get_file(), " box lat ", b["lat_min"], "..", b["lat_max"], " lon ", b["lon_min"], "..", b["lon_max"], " (from samples[].lat/lon) -> ports inside ", inside, " ", "OK" if file_ok else "FAIL")
+		ok = ok and file_ok
+	# In the scene: J to Ajaccio, stop, and the panel shows n/a, not La Rochelle's figures.
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	var m: Node = packed.instantiate()
+	root.add_child(m)
+	var route: RouteStops = m.get("route") as RouteStops
+	var store: WeatherStore = m.get("store") as WeatherStore
+	_pico43_key(m, KEY_O)
+	m.call("_process", 0.016)
+	var lr_text := route.label.text
+	var lr_wind := ""
+	for line in lr_text.split("\n"):
+		if line.begins_with(UiStrings.s("hud_wind", "en").substr(0, 4)) or line.begins_with(UiStrings.s("hud_wind", "fr").substr(0, 4)):
+			lr_wind = line
+	_pico43_key(m, KEY_J)
+	m.call("_process", 0.016)
+	var txt := route.label.text
+	var lang := str(m.get("lang"))
+	var name := str(route.active_port()["name"])
+	var na_ok := name == "Ajaccio (Corse)" and txt.contains(name) and txt.contains(UiStrings.s("port_weather_na", lang)) and txt.contains(UiStrings.s("port_wind_na", lang))
+	na_ok = na_ok and lr_wind != "" and not txt.contains(lr_wind) and not txt.contains(str(store.data.get("source", "")))
+	na_ok = na_ok and txt.contains(str(route.active_port()["lat_text"])) and txt.contains(str(route.active_port()["lon_text"]))
+	print("pico43 out of coverage: ", name, " shows \"", UiStrings.s("port_weather_na", lang), "\" and \"", UiStrings.s("port_wind_na", lang), "\", La Rochelle line [", lr_wind, "] absent, weather source absent ", "OK" if na_ok else "FAIL")
+	ok = ok and na_ok
+	m.queue_free()
+	return ok
+
+func _pico43_strings_legibility() -> bool:
+	var ok := true
+	var keys: PackedStringArray = ["port_title", "port_coords", "port_leg", "port_leg_na", "port_route_source", "port_weather", "port_weather_na", "port_waves", "port_wind_na", "port_weather_source", "port_hint", "hud_at_port"]
+	var miss := 0
+	var same := 0
+	for k in keys:
+		var en := UiStrings.s(k, "en")
+		var fr := UiStrings.s(k, "fr")
+		if en.strip_edges() == "" or fr.strip_edges() == "":
+			miss += 1
+		if en == fr:
+			same += 1
+	var hint_ok := UiStrings.s("hud_hint_keys", "en").contains("O port") and UiStrings.s("hud_hint_keys", "fr").contains("O port")
+	hint_ok = hint_ok and UiStrings.s("port_hint", "en").contains("J next port") and UiStrings.s("port_hint", "fr").contains("J port suivant")
+	var s_ok := miss == 0 and same == 0 and hint_ok
+	print("pico43 strings ", keys.size(), " keys EN and FR present ", miss == 0, ", FR differs from EN ", same == 0, ", hints name O / I / J ", hint_ok, " ", "OK" if s_ok else "FAIL")
+	ok = ok and s_ok
+	# Legibility: same formula as PICO-42.
+	var r := RouteStops.new()
+	r.load_file(RouteStops.CATALOGUE_PATH)
+	var cap := _pico42_predicted_cap_px(RouteStops.PANEL_FONT_SIZE, RouteStops.PANEL_PIXEL_SIZE, RouteStops.PANEL_DISTANCE_M)
+	var leg_ok := cap >= PICO42_MIN_CAP_PX
+	print("pico43 legibility port panel font_size ", RouteStops.PANEL_FONT_SIZE, " pixel_size ", RouteStops.PANEL_PIXEL_SIZE, " distance ", RouteStops.PANEL_DISTANCE_M, " m -> predicted cap ", "%.1f" % cap, " px = ", "%.2f" % (cap / 10.8), " % (min ", PICO42_MIN_CAP_PX, " px) ", "OK" if leg_ok else "FAIL")
+	ok = ok and leg_ok
+	# In frame: every port x every baked file x EN/FR, measured as in PICO-42b.
+	var font := ThemeDB.fallback_font
+	var back_dist := RouteStops.PANEL_DISTANCE_M + 0.01
+	var px_per_m := VIEW_H_PX / (2.0 * back_dist * tan(deg_to_rad(VIEW_FOV_DEG / 2.0)))
+	var s_px := RouteStops.PANEL_PIXEL_SIZE * px_per_m
+	var pitch := font.get_height(RouteStops.PANEL_FONT_SIZE) + RouteStops.LINE_SPACING_PX
+	var pad_font := RouteStops.PANEL_PAD_M / RouteStops.PANEL_PIXEL_SIZE
+	var box_left_px := VIEW_W_PX / 2.0 - 0.5 * RouteStops.PANEL_WIDTH_PX * s_px
+	for lang in ["en", "fr"]:
+		var worst_n := 0
+		var worst_w := 0.0
+		var worst_port := ""
+		for f in WeatherStore.list_baked():
+			var s := WeatherStore.new()
+			s.load_file(f)
+			for i in r.ports.size():
+				r.select_port(i)
+				var w := RouteStops.weather_at_port(s, r.active_port(), 47.0)
+				var text := RouteStops.diag_text(lang, r.active_port(), r.active_leg(), r.source_label(), w, s.label(lang), 47.0)
+				var tp := TextParagraph.new()
+				tp.width = RouteStops.PANEL_WIDTH_PX
+				tp.break_flags = TextServer.BREAK_MANDATORY | TextServer.BREAK_WORD_BOUND | TextServer.BREAK_ADAPTIVE
+				tp.add_string(text, font, RouteStops.PANEL_FONT_SIZE)
+				var n := tp.get_line_count()
+				var mw := 0.0
+				for j in n:
+					mw = maxf(mw, tp.get_line_width(j))
+				if n > worst_n:
+					worst_n = n
+					worst_port = str(r.active_port()["name"]) + " / " + f.get_file()
+				worst_w = maxf(worst_w, mw)
+		var back_h := (float(worst_n) * pitch + 2.0 * pad_font) * s_px
+		var m_v := (VIEW_H_PX - back_h) / 2.0
+		var m_left := box_left_px - pad_font * s_px
+		var m_right := VIEW_W_PX - (box_left_px + (worst_w + pad_font) * s_px)
+		var good := m_v >= VIEW_MARGIN_PX and m_left >= VIEW_MARGIN_PX and m_right >= VIEW_MARGIN_PX
+		print("pico43 panel in view ", lang, " worst case ", r.ports.size(), " ports x 4 files: rendered lines ", worst_n, " (", worst_port, ") pitch ", "%.0f" % pitch, " font px -> backing height ", "%.0f" % back_h, " px, widest line ", "%.0f" % (worst_w * s_px), " px; margin top/bottom ", "%.1f" % m_v, " px, left ", "%.1f" % m_left, " px, right ", "%.1f" % m_right, " px (min ", VIEW_MARGIN_PX, ") ", "OK" if good else "FAIL")
+		ok = ok and good
+	# HUD lines at port (help line with O, "Stopped at port: <longest name>") stay inside the frame.
+	var hud_px := VIEW_H_PX / (2.0 * 1.5 * tan(deg_to_rad(VIEW_FOV_DEG / 2.0)))
+	var hs_px := HudPanel.STRIP_PIXEL_SIZE * hud_px
+	var widest := 0.0
+	var widest_line := ""
+	for lang in ["en", "fr"]:
+		var lines: PackedStringArray = [UiStrings.s("hud_hint_keys", lang), UiStrings.s("hud_hint_more", lang)]
+		lines.append(UiStrings.s("hud_at_port", lang))
+		for line in lines:
+			var wpx := font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, HudPanel.STRIP_FONT_SIZE).x * hs_px
+			if wpx > widest:
+				widest = wpx
+				widest_line = line
+	var margin := (VIEW_W_PX - widest) / 2.0
+	var hud_ok := margin >= STRIP_MIN_MARGIN_PX
+	print("pico43 HUD port lines: widest ", "%.0f" % widest, " px of 1920, margin each side ", "%.1f" % margin, " px (min ", STRIP_MIN_MARGIN_PX, ") [", widest_line, "] ", "OK" if hud_ok else "FAIL")
+	ok = ok and hud_ok
+	return ok
+

@@ -10,6 +10,8 @@ extends Node3D
 ## toggles the performance overlay (hidden until then). See docs/PERF.md.
 ## Helm and sheet (PICO-41, helm_input.gd): A/D or ←/→ helm, W/S sheet, C centre,
 ## P autopilot; gamepad and XR bindings in docs/CONTROLS.md.
+## PICO-43 (route_stops.gd, docs/ROUTES.md): O = stop at the active port / cast off,
+## I = port diagnostics panel (only while stopped at a port), J = next catalogue port.
 
 const KN_TO_MS := 0.514444
 const BANNER_CLIMO_COLOR := Color(1.0, 0.6, 0.1)
@@ -51,6 +53,8 @@ var no_data := false
 var shown_label_en := ""
 var shown_label_fr := ""
 var sound: SoundScape   # PICO-26 generated soundscape and mute (sound_scape.gd)
+var route := RouteStops.new()   # PICO-43 route catalogue, port state, port-only diagnostics panel
+var _port_shown := ""
 var _heading := 0.0
 var _boat_speed_kn := NAN
 var _heel_deg := NAN
@@ -61,6 +65,7 @@ func _ready() -> void:
 	polar.load_csv("res://data/cruising-cat-46-estimate.txt")
 	physics.polar = polar
 	leg = JSON.parse_string(FileAccess.get_file_as_string("res://data/leg-larochelle-60nm.json"))
+	route.load_file(RouteStops.CATALOGUE_PATH)
 	files = WeatherStore.list_baked()
 	picker.build(files)
 	_build_world()
@@ -138,6 +143,7 @@ func _build_world() -> void:
 	banner.render_priority = 10
 	cam.add_child(banner)
 	hud_panel.attach(boat, cam)
+	route.attach(boat, cam)
 
 func _try_start_xr() -> void:
 	# Session lifecycle is xr_boot.gd, a child of this scene (not an autoload).
@@ -293,6 +299,26 @@ func _toggle_credits() -> void:
 	hud_panel.toggle()
 	_credits_shown = ""
 
+## PICO-43: stop at the active port (boat held, speed back to 0 kn, panel opens)
+## or cast off (panel closes and cannot be opened underway).
+func _toggle_port() -> void:
+	route.toggle_at_port()
+	if route.at_port:
+		phys_state = BoatPhysics.start_state()
+		_boat_speed_kn = 0.0
+		hud_panel.set_open(false)
+	_port_shown = ""
+
+func _toggle_port_panel() -> void:
+	route.toggle_panel()
+	if route.panel_visible():
+		hud_panel.set_open(false)
+	_port_shown = ""
+
+func _next_port() -> void:
+	route.next_port(1)
+	_port_shown = ""
+
 func _unhandled_input(ev: InputEvent) -> void:
 	if ev.is_action_pressed("helm_centre"):
 		helm.centre()
@@ -309,6 +335,9 @@ func _unhandled_input(ev: InputEvent) -> void:
 			KEY_B: _load_index(file_idx - 1)
 			KEY_L: _toggle_lang()
 			KEY_K: _toggle_credits()
+			KEY_O: _toggle_port()
+			KEY_I: _toggle_port_panel()
+			KEY_J: _next_port()
 			KEY_SPACE: paused = not paused
 			KEY_BRACKETRIGHT: time_scale = minf(time_scale * 2.0, 3600.0)
 			KEY_BRACKETLEFT: time_scale = maxf(time_scale * 0.5, 1.0)
@@ -371,6 +400,10 @@ func _process(dt: float) -> void:
 	if is_finite(twa):
 		boat.set_boom(helm.boom_deg(_trim_target), twa < 0.0)
 	# Speed lag on sim time: the voyage clock goes in, paused is 0 s.
+	# PICO-43: stopped at a port holds the boat like a pause (no voyage time, no distance, 0 kn).
+	var held := paused or route.at_port
+	if route.at_port:
+		dt = 0.0
 	var step := physics.step(phys_state, twa, tws, hs, 0.0 if paused else dt, time_scale)
 	_boat_speed_kn = float(step["speed_kn"])
 	_heel_deg = float(step["heel_deg"])
@@ -379,7 +412,7 @@ func _process(dt: float) -> void:
 	# Unknown speed is n/a on the HUD. Distance for that frame is 0.
 	# sim_dt_s and distance_nm already include SIM_TIME_SCALE and time_scale.
 	var sailed_kn := _boat_speed_kn if is_finite(_boat_speed_kn) else 0.0
-	if not paused:
+	if not held:
 		sim_s += float(step["sim_dt_s"])
 		progress_nm += float(step["distance_nm"])
 		var L := float(leg["length_nm"])
@@ -394,7 +427,7 @@ func _process(dt: float) -> void:
 		track = _heading + _leeway_deg
 	var fwd := Vector3(sin(deg_to_rad(track)), 0.0, -cos(deg_to_rad(track)))
 	boat.rotation.y = -deg_to_rad(_heading)
-	if not paused:
+	if not held:
 		boat.position += fwd * sailed_kn * KN_TO_MS * dt
 	# Unusable height, period, or direction: flat sea. No guessed swell.
 	# `per` is the only data-derived divisor in this file. It is used only when
@@ -448,6 +481,8 @@ func _update_hud(tws: float, wdir: float, gust: float, hs: float, wvdir: float, 
 	extra.append(helm.helm_line(lang) + "  ·  " + HelmInput.trim_line(lang, helm.trim_state(_trim_target)))
 	if sound != null and sound.is_muted():
 		extra.append(UiStrings.s("sound_off", lang))
+	if route.at_port and not route.panel_visible():
+		extra.append(UiStrings.s("hud_at_port", lang))
 	var sun_na := sky_sun != null and sky_sun.is_na
 	var shown := HudPanel.strip(lang, {
 		"mode_label": t, "date": dep_shown, "sim_s": sim_s,
@@ -462,7 +497,9 @@ func _update_hud(tws: float, wdir: float, gust: float, hs: float, wvdir: float, 
 	hud_panel.layout(banner, hud)
 	# PICO-42: while the Credits panel is open the HUD labels behind it are hidden,
 	# so no strip or secondary line shows around the panel.
-	var hud_on := not hud_panel.is_open
+	# PICO-43: same rule for the port diagnostics panel (shown only when stopped at a port).
+	route.apply_visibility(hud_panel.is_open)
+	var hud_on := not hud_panel.is_open and not route.panel_visible()
 	hud.visible = hud_on
 	banner.visible = hud_on
 	hud_panel.aux.visible = hud_on
@@ -472,3 +509,11 @@ func _update_hud(tws: float, wdir: float, gust: float, hs: float, wvdir: float, 
 			_credits_shown = ct
 			hud_panel.set_text(ct)
 		hud_panel.fit()
+	if route.panel_visible() and not hud_panel.is_open:
+		var ws: WeatherStore = store
+		if no_data:
+			ws = null
+		var w := RouteStops.weather_at_port(ws, route.active_port(), sim_s / 3600.0)
+		var pt := RouteStops.diag_text(lang, route.active_port(), route.active_leg(), route.source_label(), w, t, sim_s / 3600.0)
+		_port_shown = pt
+		route.set_text(pt)
