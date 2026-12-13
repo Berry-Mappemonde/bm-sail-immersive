@@ -12,6 +12,11 @@ extends Node3D
 ## P autopilot; gamepad and XR bindings in docs/CONTROLS.md.
 ## PICO-43 (route_stops.gd, docs/ROUTES.md): O = stop at the active port / cast off,
 ## I = port diagnostics panel (only while stopped at a port), J = next catalogue port.
+## PICO-45 (docs/GAME-DESIGN.md): cockpit menu (xr_menu.gd: Tab, gamepad Start, or
+## hold the left Menu button 0.6 s; ray + trigger, ↑/↓ + Enter, D-pad + A), Free sail
+## (the default), Regatta against two deterministic ghosts (ghost_agent.gd) and
+## Staged legs (stage_list.gd); run state, ranking and results (scenario_run.gd);
+## leg progress credit distance × cos(helm offset) (leg_progress.gd).
 
 const KN_TO_MS := 0.514444
 const BANNER_CLIMO_COLOR := Color(1.0, 0.6, 0.1)
@@ -29,7 +34,9 @@ var files: Array[String] = []
 var file_idx := 0
 var lang := UiStrings.lang_for_locale(OS.get_locale())   # PICO-42: fr* locale -> fr, else en
 var paused := false
-var time_scale := 120.0     # 1 s of scene = 2 min of voyage
+## Free sail voyage clock default (1 s of scene = 2 min of voyage), unchanged since the spike.
+const DEFAULT_TIME_SCALE := 120.0
+var time_scale := DEFAULT_TIME_SCALE
 var sim_s := 0.0            # scene seconds since departure (scaled -> voyage seconds)
 var progress_nm := 0.0
 var scene_t := 0.0
@@ -45,7 +52,6 @@ var banner: Label3D
 var date_list: Label3D
 var hud_panel := HudPanel.new()   # PICO-42 Credits panel (K, or left menu button)
 var _credits_shown := ""
-var _menu_chord := false
 var date_list_open := false
 var date_highlight := 0
 var selected_date := ""
@@ -60,12 +66,22 @@ var _boat_speed_kn := NAN
 var _heel_deg := NAN
 var _leeway_deg := NAN
 var _trim_target := NAN
+var run := ScenarioRun.new()   # PICO-45 scenario state (Free sail = idle)
+var ghosts: Array[GhostAgent] = []
+var beacons: Array[GhostBeacon] = []
+var menu := XrMenu.new()   # PICO-45 cockpit menu
+var ray_lines := {}
+var _results_shown := ""
 
 func _ready() -> void:
 	polar.load_csv("res://data/cruising-cat-46-estimate.txt")
 	physics.polar = polar
 	leg = JSON.parse_string(FileAccess.get_file_as_string("res://data/leg-larochelle-60nm.json"))
 	route.load_file(RouteStops.CATALOGUE_PATH)
+	for pair in [[ScenarioRun.ID_GHOST_A, GhostAgent.POLICY_COURSE], [ScenarioRun.ID_GHOST_B, GhostAgent.POLICY_VMG]]:
+		var g := GhostAgent.new()
+		g.setup(str(pair[0]), str(pair[1]), polar)
+		ghosts.append(g)
 	files = WeatherStore.list_baked()
 	picker.build(files)
 	_build_world()
@@ -144,6 +160,14 @@ func _build_world() -> void:
 	cam.add_child(banner)
 	hud_panel.attach(boat, cam)
 	route.attach(boat, cam)
+	menu.attach(boat, cam)
+	# PICO-45 ghost beacons: home-made primitives (ghost_beacon.gd), hidden outside a Regatta run.
+	for colour in [Color(1.0, 0.55, 0.1), Color(0.75, 0.35, 1.0)]:
+		var b := GhostBeacon.new()
+		b.build(colour)
+		b.visible = false
+		add_child(b)
+		beacons.append(b)
 
 func _try_start_xr() -> void:
 	# Session lifecycle is xr_boot.gd, a child of this scene (not an autoload).
@@ -160,36 +184,56 @@ func _try_start_xr() -> void:
 		c.button_released.connect(_on_xr_button_released.bind(hand))
 		xr_origin.add_child(c)
 		xr_hands[hand] = c
+		var ray := XrMenu.make_ray_line()
+		c.add_child(ray)
+		ray_lines[hand] = ray
 	var probe := preload("res://scripts/perf_probe.gd").new()
 	probe.name = "PerfProbe"
 	add_child(probe)
 
 func _on_xr_button(name: String, hand: String) -> void:
+	# PICO-42: left menu button toggles Credits on release, unless the select button
+	# was pressed meanwhile (menu+select is the debug perf overlay). PICO-45: held
+	# XrMenu.LONG_PRESS_S it opens the cockpit menu instead (xr_menu.gd).
+	if name == "menu_button" and hand == "left_hand":
+		menu.menu_press()
+		return
+	if name == "select_button" and hand == "left_hand":
+		menu.menu_chord_press()
+		return
+	if menu.is_open:
+		# Modal: the trigger activates the highlighted row; grip still switches FR/EN.
+		match name:
+			"trigger_click": _menu_activate()
+			"grip_click": _toggle_lang()
+		return
 	match name:
-		"ax_button": _load_index(file_idx + 1)
-		"by_button": _load_index(file_idx - 1)
+		"ax_button":
+			if not run.locks_active():
+				_load_index(file_idx + 1)
+		"by_button":
+			if not run.locks_active():
+				_load_index(file_idx - 1)
 		"grip_click": _toggle_lang()
-		"menu_button":
-			# PICO-42: left menu button toggles Credits on release, unless the
-			# select button was pressed meanwhile (menu+select is the debug perf overlay).
-			if hand == "left_hand":
-				_menu_chord = false
 		"select_button":
 			# PICO-26: the right hand's select button is the mute toggle (no chord on that
 			# hand: right menu is not bound on the PICO 4 profile). Left stays the chord.
 			if hand == "right_hand":
 				_toggle_mute()
-			else:
-				_menu_chord = true
 		"primary_click":
+			_note_helm_input()
 			if hand == "right_hand":
 				helm.centre()
 			else:
 				helm.toggle_autopilot()
 
 func _on_xr_button_released(name: String, hand: String) -> void:
-	if name == "menu_button" and hand == "left_hand" and not _menu_chord:
-		_toggle_credits()
+	if name == "menu_button" and hand == "left_hand":
+		if menu.menu_release() == "short":
+			if menu.is_open:
+				_close_menu()
+			else:
+				_toggle_credits()
 
 ## XR thumbstick X (either hand, the stronger one) and triggers
 ## (right = sheet in, left = sheet out). Names from openxr_action_map.tres.
@@ -207,6 +251,32 @@ func _xr_axes() -> Vector2:
 		if absf(trig) >= HelmInput.XR_DEADZONE:
 			sheet += trig if hand == "right_hand" else -trig
 	return Vector2(helm_x, sheet)
+
+## PICO-45: left and right trigger values (0 when a controller is not active),
+## for the sheet re-arm after the menu closes.
+func _xr_triggers() -> Vector2:
+	var out := Vector2.ZERO
+	for hand in xr_hands:
+		var c := xr_hands[hand] as XRController3D
+		if c == null or not c.get_is_active():
+			continue
+		if hand == "left_hand":
+			out.x = c.get_float("trigger")
+		else:
+			out.y = c.get_float("trigger")
+	return out
+
+## PICO-45: strongest thumbstick Y of either hand (menu highlight stepping).
+func _xr_stick_y() -> float:
+	var y := 0.0
+	for hand in xr_hands:
+		var c := xr_hands[hand] as XRController3D
+		if c == null or not c.get_is_active():
+			continue
+		var v := c.get_vector2("primary").y
+		if absf(v) > absf(y):
+			y = v
+	return y
 
 # ---------------------------------------------------------------- audio --
 func _build_audio() -> void:
@@ -251,6 +321,7 @@ func _apply_date(requested_date: String) -> void:
 		store.path = ""
 		_refresh_date_list()
 		print("no data for ", selected_date)
+		_after_date_change()
 		return
 	no_data = false
 	var path := str(result["path"])
@@ -262,6 +333,7 @@ func _apply_date(requested_date: String) -> void:
 		shown_label_fr = SailDatePicker.NO_DATA_FR
 		push_error("cannot load " + path)
 		_refresh_date_list()
+		_after_date_change()
 		return
 	var idx := files.find(path)
 	if idx >= 0:
@@ -269,6 +341,7 @@ func _apply_date(requested_date: String) -> void:
 	date_highlight = int(result["index"])
 	_refresh_date_list()
 	print("loaded ", path, " mode=", store.mode(), " date=", selected_date)
+	_after_date_change()
 
 func _refresh_date_list() -> void:
 	if date_list == null:
@@ -294,6 +367,8 @@ func _choose_highlight() -> void:
 func _toggle_lang() -> void:
 	lang = "en" if lang == "fr" else "fr"
 	_refresh_date_list()
+	if menu.is_open:
+		menu.redraw(_menu_ctx())
 
 func _toggle_credits() -> void:
 	hud_panel.toggle()
@@ -319,23 +394,298 @@ func _next_port() -> void:
 	route.next_port(1)
 	_port_shown = ""
 
+# ------------------------------------------------------------ scenarios --
+## PICO-45: after every date load. A Regatta or Staged legs scenario goes back
+## to its start line (prestart); with no baked file it falls back to Free sail
+## (scenarios are locked without data, docs/GAME-DESIGN.md section 4).
+func _after_date_change() -> void:
+	if not run.is_scenario():
+		return
+	if no_data or store.data.is_empty():
+		run.prepare(ScenarioRun.MODE_FREE, float(leg["length_nm"]))
+		hud_panel.set_results_open(false)
+		return
+	run.prepare(run.mode, float(leg["length_nm"]))
+	for g in ghosts:
+		g.reset()
+	hud_panel.set_results_open(false)
+	_results_shown = ""
+	boat.position = Vector3.ZERO
+	# The start line is the leg's nm 0, stopped at La Rochelle (catalogue port 0).
+	route.select_port(0)
+	if not route.at_port:
+		route.set_at_port(true)
+	phys_state = BoatPhysics.start_state()
+	_boat_speed_kn = 0.0
+	_port_shown = ""
+
+## Free sail, Regatta or Staged legs, on the current date. Leaving a running
+## scenario abandons it (DNF, section 4).
+func _start_scenario(mode: String) -> void:
+	if mode != ScenarioRun.MODE_FREE and (no_data or store.data.is_empty()):
+		return
+	run.abandon()
+	hud_panel.set_results_open(false)
+	run.mode = mode
+	if mode == ScenarioRun.MODE_FREE:
+		run.prepare(ScenarioRun.MODE_FREE, float(leg["length_nm"]))
+		time_scale = DEFAULT_TIME_SCALE
+		_load_index(file_idx)
+		if route.at_port:
+			route.set_at_port(false)
+		return
+	time_scale = ScenarioRun.RUN_DEFAULT_SCALE
+	_load_index(file_idx)   # same date; _after_date_change puts everybody on the start line
+
+## Menu → Restart: same scenario, same date, back to the start line.
+func _restart_run() -> void:
+	if not run.is_scenario():
+		return
+	_start_scenario(run.mode)
+
+## Cast off: the clock starts for the player and both ghosts.
+func _cast_off() -> void:
+	if run.state != ScenarioRun.ST_PRESTART:
+		return
+	route.set_at_port(false)
+	phys_state = BoatPhysics.start_state()
+	for g in ghosts:
+		g.reset()
+	run.cast_off()
+	_port_shown = ""
+
+## O key and the menu row: cast off in prestart, else the PICO-43 toggle.
+## Locked during a run; not offered on the results.
+func _port_key() -> void:
+	if run.locks_active() or run.ended():
+		return
+	if run.state == ScenarioRun.ST_PRESTART:
+		_cast_off()
+		return
+	_toggle_port()
+
+func _note_helm_input() -> void:
+	if run.running():
+		run.manual_helm = true
+
+func _ghost_name(id: String) -> String:
+	match id:
+		ScenarioRun.ID_GHOST_A: return UiStrings.s("run_ghost_a", lang)
+		ScenarioRun.ID_GHOST_B: return UiStrings.s("run_ghost_b", lang)
+	return UiStrings.s("run_you", lang)
+
+## One frame of the run, after the player's step (t_prev -> sim_s). Ghosts
+## step with the same real dt and voyage clock, from the same voyage time.
+func _step_run(t_prev: float, p_prev: float, distance: float, dt: float) -> void:
+	run.run_s = sim_s
+	run.advance(ScenarioRun.ID_YOU, p_prev, progress_nm, distance, t_prev, sim_s)
+	if run.mode == ScenarioRun.MODE_REGATTA:
+		for g in ghosts:
+			if run.is_done(run.entry(g.id)):
+				continue
+			var gs := g.step(store, leg, t_prev, dt, time_scale)
+			run.advance(g.id, float(gs["progress_prev_nm"]), g.progress_nm, float(gs["distance_nm"]), t_prev, t_prev + float(gs["sim_dt_s"]))
+	run.update_state()
+	if run.ended():
+		_finish_ghosts(dt)
+		_results_shown = ""
+		hud_panel.set_open(false)
+		hud_panel.set_results_open(true)
+
+## When the player has finished, the ghosts that are still sailing go on with
+## the same frame step and voyage clock until they finish or reach the run limit,
+## so every ghost has a finish time or a DNF on the results.
+func _finish_ghosts(dt: float) -> void:
+	if run.mode != ScenarioRun.MODE_REGATTA or dt <= 0.0:
+		for e in run.entries:
+			if not run.is_done(e):
+				e["dnf"] = true
+		return
+	var t := run.run_s
+	var guard := 0
+	while guard < 10000000:
+		guard += 1
+		var left := 0
+		var t_next := t
+		for g in ghosts:
+			if run.is_done(run.entry(g.id)):
+				continue
+			var gs := g.step(store, leg, t, dt, time_scale)
+			t_next = t + float(gs["sim_dt_s"])
+			run.advance(g.id, float(gs["progress_prev_nm"]), g.progress_nm, float(gs["distance_nm"]), t, t_next)
+			if not run.is_done(run.entry(g.id)):
+				left += 1
+		if left == 0 or t_next <= t:
+			break
+		t = t_next
+	for e in run.entries:
+		if not run.is_done(e):
+			e["dnf"] = true
+
+# ----------------------------------------------------------------- menu --
+func _menu_ctx() -> Dictionary:
+	return {
+		"ctx": XrMenu.context_of(run, route.at_port), "lang": lang,
+		"has_data": not no_data and not store.data.is_empty(),
+		"muted": sound != null and sound.is_muted(), "autopilot": helm.autopilot,
+		"scale": time_scale, "date": selected_date if selected_date != "" else store.departure_date(),
+		"legs": route.legs, "leg_nm": float(leg["length_nm"]),
+	}
+
+## Modal: the voyage and the ghosts pause, the port panel, Credits and the date list close.
+func _open_menu() -> void:
+	hud_panel.set_open(false)
+	route.request_panel(false)
+	date_list_open = false
+	_refresh_date_list()
+	menu.open_menu(_menu_ctx())
+
+func _close_menu() -> void:
+	menu.close_menu()
+	for hand in ray_lines:
+		(ray_lines[hand] as MeshInstance3D).visible = false
+
+func _toggle_menu() -> void:
+	if menu.is_open:
+		_close_menu()
+	else:
+		_open_menu()
+
+func _menu_activate() -> void:
+	var id := menu.activate()
+	if id == "":
+		return
+	if id.begins_with("stage:"):
+		if int(id.substr(6)) == StageList.PLAYABLE_INDEX:
+			_close_menu()
+			_start_scenario(ScenarioRun.MODE_STAGED)
+		return
+	match id:
+		XrMenu.R_FREE:
+			_close_menu()
+			_start_scenario(ScenarioRun.MODE_FREE)
+		XrMenu.R_REGATTA:
+			_close_menu()
+			_start_scenario(ScenarioRun.MODE_REGATTA)
+		XrMenu.R_STAGED:
+			menu.page = 0
+			menu.set_level(XrMenu.LEVEL_STAGES, _menu_ctx())
+		XrMenu.R_CAST_OFF, XrMenu.R_STOP_PORT:
+			_close_menu()
+			_port_key()
+		XrMenu.R_PORT_INFO:
+			_close_menu()
+			route.request_panel(true)
+			_port_shown = ""
+		XrMenu.R_NEXT_PORT:
+			_close_menu()
+			if not run.locks_active():
+				_next_port()
+		XrMenu.R_SETTINGS:
+			menu.set_level(XrMenu.LEVEL_SETTINGS, _menu_ctx())
+		XrMenu.R_CREDITS:
+			_close_menu()
+			hud_panel.set_open(true)
+			_credits_shown = ""
+		XrMenu.R_RESTART:
+			_close_menu()
+			_restart_run()
+		XrMenu.R_RESUME, XrMenu.R_CLOSE:
+			_close_menu()
+		XrMenu.R_BACK:
+			menu.set_level(XrMenu.LEVEL_MAIN, _menu_ctx())
+		XrMenu.R_LANG:
+			_toggle_lang()
+		XrMenu.R_SOUND:
+			_toggle_mute()
+			menu.redraw(_menu_ctx())
+		XrMenu.R_AUTOPILOT:
+			helm.toggle_autopilot()
+			menu.redraw(_menu_ctx())
+		XrMenu.R_SPEED:
+			if not run.locks_active():
+				var i := ScenarioRun.SCALE_CHOICES.find(time_scale)
+				time_scale = ScenarioRun.SCALE_CHOICES[(i + 1) % ScenarioRun.SCALE_CHOICES.size()]
+			menu.redraw(_menu_ctx())
+		XrMenu.R_DATE:
+			if not run.locks_active():
+				_load_index(file_idx + 1)
+			menu.redraw(_menu_ctx())
+		XrMenu.R_PAGE_NEXT:
+			menu.page += 1
+			menu.redraw(_menu_ctx())
+		XrMenu.R_PAGE_PREV:
+			menu.page -= 1
+			menu.redraw(_menu_ctx())
+
+## Ray of either controller highlights the row it hits; thumbstick Y steps it.
+func _menu_pointer() -> void:
+	for hand in xr_hands:
+		var c := xr_hands[hand] as XRController3D
+		var ray := ray_lines.get(hand) as MeshInstance3D
+		if c == null or not c.get_is_active() or not c.is_inside_tree():
+			if ray != null:
+				ray.visible = false
+			continue
+		var origin := c.global_position
+		var dir := -c.global_transform.basis.z
+		var hit := menu.hit_from(origin, dir)
+		var length := 2.0
+		if menu.root != null:
+			var plane := Plane(menu.root.global_transform.basis.z.normalized(), menu.root.global_position)
+			var p: Variant = plane.intersects_ray(origin, dir)
+			if p != null:
+				length = minf(origin.distance_to(p as Vector3), 3.0)
+		if ray != null:
+			ray.visible = true
+			ray.scale = Vector3(1.0, 1.0, length)
+			ray.position = Vector3(0.0, 0.0, -0.5 * length)
+		if hit >= 0:
+			menu.set_highlight(hit)
+	var step := menu.stick_update(_xr_stick_y())
+	if step != 0:
+		menu.step_highlight(step)
+		menu.set_highlight(menu.highlight)
+
 func _unhandled_input(ev: InputEvent) -> void:
+	# PICO-45 menu (Tab / gamepad Start); modal while open: only the menu
+	# actions and L (language) pass.
+	if ev.is_action_pressed("menu_toggle"):
+		_toggle_menu()
+		return
+	if menu.is_open:
+		if ev.is_action_pressed("menu_up"):
+			menu.step_highlight(-1)
+			menu.set_highlight(menu.highlight)
+		elif ev.is_action_pressed("menu_down"):
+			menu.step_highlight(1)
+			menu.set_highlight(menu.highlight)
+		elif ev.is_action_pressed("menu_accept"):
+			_menu_activate()
+		elif ev is InputEventKey and ev.pressed and not ev.echo and ev.keycode == KEY_L:
+			_toggle_lang()
+		return
 	if ev.is_action_pressed("helm_centre"):
+		_note_helm_input()
 		helm.centre()
 		return
 	if ev.is_action_pressed("toggle_autopilot"):
+		_note_helm_input()
 		helm.toggle_autopilot()
 		return
 	if ev.is_action_pressed("toggle_mute"):
 		_toggle_mute()
 		return
 	if ev is InputEventKey and ev.pressed and not ev.echo:
+		# PICO-45 locks during a run: date (B, N, list), voyage speed, stop/cast off, next port.
+		if run.locks_active() and ev.keycode in [KEY_N, KEY_B, KEY_O, KEY_J, KEY_BRACKETLEFT, KEY_BRACKETRIGHT, KEY_COMMA, KEY_PERIOD, KEY_SLASH, KEY_ENTER, KEY_KP_ENTER]:
+			return
 		match ev.keycode:
 			KEY_N: _load_index(file_idx + 1)
 			KEY_B: _load_index(file_idx - 1)
 			KEY_L: _toggle_lang()
 			KEY_K: _toggle_credits()
-			KEY_O: _toggle_port()
+			KEY_O: _port_key()
 			KEY_I: _toggle_port_panel()
 			KEY_J: _next_port()
 			KEY_SPACE: paused = not paused
@@ -356,17 +706,21 @@ func _unhandled_input(ev: InputEvent) -> void:
 
 # ---------------------------------------------------------------- frame --
 func _course_at(nm: float) -> float:
-	var pts: Array = leg["points"]
-	for i in range(pts.size() - 1):
-		if nm >= pts[i]["nm"] and nm <= pts[i + 1]["nm"] and pts[i]["course_deg"] != null:
-			return float(pts[i]["course_deg"])
-	return float(pts[0]["course_deg"])
+	return LegProgress.course_at(leg, nm)
 
 func _fmt(v: float, d := 1) -> String:
 	return "n/a" if is_nan(v) else ("%." + str(d) + "f") % v
 
 func _process(dt: float) -> void:
 	scene_t += dt
+	# PICO-45: long press of the left Menu button (real seconds), ray and stick while open.
+	if menu.menu_update(dt) and not menu.is_open:
+		_open_menu()
+	if menu.is_open:
+		_menu_pointer()
+	# The port diagnostics panel stays hidden in running, finished and dnf (forced or not).
+	if run.blocks_port() and route.at_port:
+		route.set_at_port(false)
 	if no_data or store.data.is_empty():
 		_push_sun()
 		if sail_wake != null:
@@ -387,8 +741,17 @@ func _process(dt: float) -> void:
 	# The helmed heading is rate-capped (comfort) and is the heading for TWA.
 	var keys := HelmInput.read_actions()
 	var xr := _xr_axes()
+	var trig := _xr_triggers()
+	if menu.is_open:
+		# Modal: helm and sheet inputs are ignored while the menu is open.
+		keys = Vector2.ZERO
+		xr = Vector2.ZERO
+	elif not menu.sheet_allowed(trig.x, trig.y):
+		xr.y = 0.0   # sheet re-arm: the trigger pull that chose a row does not pull the sheet
 	var helm_axis := HelmInput.merge_axis(keys.x, xr.x)
 	var sheet_axis := HelmInput.merge_axis(keys.y, xr.y)
+	if helm_axis != 0.0:
+		_note_helm_input()
 	var helmed := helm.update_helm(_course_at(progress_nm), helm_axis, dt)
 	if is_finite(helmed):
 		_heading = helmed
@@ -401,8 +764,9 @@ func _process(dt: float) -> void:
 		boat.set_boom(helm.boom_deg(_trim_target), twa < 0.0)
 	# Speed lag on sim time: the voyage clock goes in, paused is 0 s.
 	# PICO-43: stopped at a port holds the boat like a pause (no voyage time, no distance, 0 kn).
-	var held := paused or route.at_port
-	if route.at_port:
+	# PICO-45: the open menu (modal pause) and a finished run hold it the same way.
+	var held := paused or route.at_port or menu.is_open or run.ended()
+	if route.at_port or menu.is_open or run.ended():
 		dt = 0.0
 	var step := physics.step(phys_state, twa, tws, hs, 0.0 if paused else dt, time_scale)
 	_boat_speed_kn = float(step["speed_kn"])
@@ -413,12 +777,19 @@ func _process(dt: float) -> void:
 	# sim_dt_s and distance_nm already include SIM_TIME_SCALE and time_scale.
 	var sailed_kn := _boat_speed_kn if is_finite(_boat_speed_kn) else 0.0
 	if not held:
+		var t_prev := sim_s
+		var p_prev := progress_nm
+		var d_nm := float(step["distance_nm"])
 		sim_s += float(step["sim_dt_s"])
-		progress_nm += float(step["distance_nm"])
-		var L := float(leg["length_nm"])
-		if progress_nm >= L or sim_s >= 48.0 * 3600.0:
-			_load_index(file_idx)   # leg finished: restart the same date (spike behaviour)
-			return
+		# PICO-45 (GAME-DESIGN 2.0.1): leg progress is distance × cos(helm offset).
+		progress_nm += LegProgress.credit_nm(d_nm, helm.offset_deg)
+		if run.running():
+			_step_run(t_prev, p_prev, d_nm, dt)
+		elif not run.is_scenario():
+			var L := float(leg["length_nm"])
+			if progress_nm >= L or sim_s >= 48.0 * 3600.0:
+				_load_index(file_idx)   # Free sail: leg finished, restart the same date (spike behaviour)
+				return
 
 	# Boat moves at its REAL speed through the world (no time scale on the visuals).
 	# Leeway shifts the track. rotation.y stays on the route heading.
@@ -483,12 +854,30 @@ func _update_hud(tws: float, wdir: float, gust: float, hs: float, wvdir: float, 
 		extra.append(UiStrings.s("sound_off", lang))
 	if route.at_port and not route.panel_visible():
 		extra.append(UiStrings.s("hud_at_port", lang))
+	# PICO-45 run lines: ghost gaps (+ = ahead of you), legend and run limit.
+	var limit_line := UiStrings.s("run_limit", lang) % int(ScenarioRun.RUN_LIMIT_H)
+	var in_run := run.running() or run.ended()
+	if run.state == ScenarioRun.ST_PRESTART:
+		extra.append(UiStrings.s("run_prestart", lang))
+		extra.append(limit_line)
+	elif in_run and run.mode == ScenarioRun.MODE_REGATTA:
+		# The legend rides on the first gap line so every line stays inside the frame in FR.
+		for i in ghosts.size():
+			var g := ghosts[i]
+			var gl := HudPanel.gap_line(lang, _ghost_name(g.id), float(run.entry(g.id).get("progress_nm", NAN)) - minf(progress_nm, run.leg_nm))
+			if i == 0:
+				gl += "  ·  " + UiStrings.s("run_gap_legend", lang)
+			extra.append(gl)
+		extra.append(limit_line)
+	elif in_run:
+		extra.append(limit_line)
+	_update_beacons()
 	var sun_na := sky_sun != null and sky_sun.is_na
 	var shown := HudPanel.strip(lang, {
 		"mode_label": t, "date": dep_shown, "sim_s": sim_s,
 		"tws": tws, "gust": gust, "wdir": wdir, "hs": hs, "wvper": wvper, "wvdir": wvdir,
 		"speed_kn": _boat_speed_kn, "progress_nm": progress_nm, "leg_nm": float(leg["length_nm"]),
-		"sun_na": sun_na, "extra": extra,
+		"sun_na": sun_na, "extra": extra, "hints": run.state == ScenarioRun.ST_IDLE,
 	})
 	banner.text = str(shown["mode"])
 	banner.modulate = BANNER_CLIMO_COLOR if (not no_data and store.mode() == "climatology") else Color(0.7, 1.0, 0.8)
@@ -498,8 +887,8 @@ func _update_hud(tws: float, wdir: float, gust: float, hs: float, wvdir: float, 
 	# PICO-42: while the Credits panel is open the HUD labels behind it are hidden,
 	# so no strip or secondary line shows around the panel.
 	# PICO-43: same rule for the port diagnostics panel (shown only when stopped at a port).
-	route.apply_visibility(hud_panel.is_open)
-	var hud_on := not hud_panel.is_open and not route.panel_visible()
+	route.apply_visibility(hud_panel.is_open or menu.is_open or hud_panel.results_open)
+	var hud_on := not hud_panel.is_open and not route.panel_visible() and not menu.is_open and not hud_panel.results_open
 	hud.visible = hud_on
 	banner.visible = hud_on
 	hud_panel.aux.visible = hud_on
@@ -509,6 +898,13 @@ func _update_hud(tws: float, wdir: float, gust: float, hs: float, wvdir: float, 
 			_credits_shown = ct
 			hud_panel.set_text(ct)
 		hud_panel.fit()
+	if hud_panel.results_open and not menu.is_open:
+		var rt := HudPanel.results_text(lang, _results_data(t, dep_shown))
+		if rt != _results_shown:
+			_results_shown = rt
+			hud_panel.set_results_text(rt)
+		hud_panel.fit_results()
+	hud_panel.results_root.visible = hud_panel.results_open and not menu.is_open and not hud_panel.is_open
 	if route.panel_visible() and not hud_panel.is_open:
 		var ws: WeatherStore = store
 		if no_data:
@@ -517,3 +913,38 @@ func _update_hud(tws: float, wdir: float, gust: float, hs: float, wvdir: float, 
 		var pt := RouteStops.diag_text(lang, route.active_port(), route.active_leg(), route.source_label(), w, t, sim_s / 3600.0)
 		_port_shown = pt
 		route.set_text(pt)
+
+## PICO-45 results panel data (docs/GAME-DESIGN.md section 4).
+func _results_data(mode_label: String, date: String) -> Dictionary:
+	var ranking := ScenarioRun.ranking(run.entries)
+	var names := {}
+	var you := {}
+	for r in ranking:
+		names[str(r["id"])] = _ghost_name(str(r["id"]))
+		if str(r["id"]) == ScenarioRun.ID_YOU:
+			you = r
+	var you_e := run.entry(ScenarioRun.ID_YOU)
+	var elapsed := float(you_e.get("finish_s", NAN))
+	if not is_finite(elapsed):
+		elapsed = minf(run.run_s, run.limit_s())
+	return {
+		"scenario_key": "menu_staged" if run.mode == ScenarioRun.MODE_STAGED else "menu_regatta",
+		"mode_label": mode_label, "date": date, "scale": time_scale,
+		"ranking": ranking, "names": names, "you": you, "elapsed_s": elapsed,
+		"leg_nm": run.leg_nm, "manual_helm": run.manual_helm,
+	}
+
+## PICO-45 ghost beacons: on the leg course, gap_nm ahead of (or behind) the
+## player, beside the track. Shown only in a Regatta run and on its results.
+func _update_beacons() -> void:
+	var show := run.mode == ScenarioRun.MODE_REGATTA and (run.running() or run.ended())
+	for i in beacons.size():
+		var b := beacons[i]
+		b.visible = show
+		if not show or i >= ghosts.size():
+			continue
+		var g := ghosts[i]
+		var gap := float(run.entry(g.id).get("progress_nm", NAN)) - minf(progress_nm, run.leg_nm)
+		var side := GhostBeacon.LATERAL_M if i == 0 else -GhostBeacon.LATERAL_M
+		b.position = GhostBeacon.place(boat.position, _course_at(progress_nm), gap, side)
+		b.set_text(_ghost_name(g.id))

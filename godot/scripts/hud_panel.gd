@@ -41,12 +41,18 @@ var credits_font: FontVariation
 var aux: Label3D   # secondary HUD lines (heel, helm, key hint), head-locked above the mode label
 var _boat: Node3D
 var _cam: Camera3D
+# PICO-45 results panel: same look, size and placement as the Credits panel.
+var results_open := false
+var results_root: Node3D
+var results_label: Label3D
+var results_backing: MeshInstance3D
 
 static func fmt(v: float, d := 1) -> String:
 	return "n/a" if is_nan(v) or is_inf(v) else ("%." + str(d) + "f") % v
 
 ## d keys: mode_label, date, sim_s, tws, gust, wdir, hs, wvper, wvdir,
-## speed_kn, progress_nm, leg_nm, sun_na, extra (PackedStringArray).
+## speed_kn, progress_nm, leg_nm, sun_na, extra (PackedStringArray), hints
+## (bool, default true: the two key-hint lines; PICO-45 turns them off in a run).
 ## Returns {mode, body, full}. mode is the mode label (n/a if empty).
 static func strip(lang: String, d: Dictionary) -> Dictionary:
 	var mode := str(d.get("mode_label", "")).strip_edges()
@@ -70,8 +76,12 @@ static func strip(lang: String, d: Dictionary) -> Dictionary:
 	var secondary: PackedStringArray = []
 	for e in (d.get("extra", PackedStringArray()) as PackedStringArray):
 		secondary.append(e)
-	secondary.append(UiStrings.s("hud_hint_keys", lang))
-	secondary.append(UiStrings.s("hud_hint_more", lang))
+	# PICO-45: during a run the ghost gap lines (in extra) take the place of the
+	# two key-hint lines, so the block does not grow; the menu hint stays.
+	if bool(d.get("hints", true)):
+		secondary.append(UiStrings.s("hud_hint_keys", lang))
+		secondary.append(UiStrings.s("hud_hint_more", lang))
+	secondary.append(UiStrings.s("hud_hint_menu", lang))
 	var aux_text := "\n".join(secondary)
 	return {"mode": mode, "body": body, "aux": aux_text, "full": mode + "\n" + body + "\n" + aux_text}
 
@@ -89,6 +99,72 @@ static func credits_text(lang: String, sun_na: bool) -> String:
 		lines.append(UiStrings.s("sun_na", lang))
 	lines.append(UiStrings.s("credits_close", lang))
 	return "\n".join(lines)
+
+## PICO-45: one ghost gap line (positive = ahead of you). gap_nm NaN (before
+## cast off) prints n/a.
+static func gap_line(lang: String, name: String, gap_nm: float) -> String:
+	var g := "n/a" if not is_finite(gap_nm) else "%+.1f" % gap_nm
+	return UiStrings.s("run_gap", lang) % [name, g]
+
+## PICO-45 results panel text (docs/GAME-DESIGN.md section 4). d keys:
+## scenario_key (menu_regatta or menu_staged), mode_label, date, scale,
+## ranking (ScenarioRun.ranking), names ({id: name}), you (the player's
+## ranking row), elapsed_s (voyage time of the player's run, for the mean
+## speed), leg_nm, manual_helm. Distance and mean speed are the first lines
+## dropped when the panel would pass RESULTS_MAX_LINES rendered lines.
+const RESULTS_MAX_LINES := 12
+
+static func results_lines(lang: String, d: Dictionary) -> PackedStringArray:
+	var leg_nm := float(d.get("leg_nm", 60.0))
+	var head: PackedStringArray = []
+	head.append(UiStrings.s("results_title", lang) + "  ·  " + UiStrings.s(str(d.get("scenario_key", "menu_regatta")), lang))
+	var mode := str(d.get("mode_label", "")).strip_edges()
+	head.append(mode if mode != "" else "n/a")
+	head.append(UiStrings.s("hud_source", lang))
+	var date := str(d.get("date", ""))
+	head.append(UiStrings.s("menu_set_date", lang) % (date if date != "" else "n/a") + "  ·  " + UiStrings.s("results_scale", lang) % int(float(d.get("scale", 0.0))))
+	var names: Dictionary = d.get("names", {})
+	var ranking: Array = d.get("ranking", [])
+	for r in ranking:
+		var rd: Dictionary = r
+		var nm := str(names.get(str(rd["id"]), str(rd["id"])))
+		if bool(rd["finished"]):
+			head.append(UiStrings.s("results_row", lang) % [ScenarioRun.rank_label(rd), nm, ScenarioRun.fmt_time(float(rd["time_s"]))])
+		else:
+			head.append(UiStrings.s("results_row", lang) % [ScenarioRun.rank_label(rd) + " DNF", nm, UiStrings.s("results_reached", lang) % [fmt(float(rd["progress_nm"])), fmt(leg_nm)]])
+	var you: Dictionary = d.get("you", {})
+	var finished := bool(you.get("finished", false))
+	if finished:
+		head.append(UiStrings.s("results_time", lang) % ScenarioRun.fmt_time(float(you["time_s"])))
+		head.append(UiStrings.s("results_vmg", lang) % fmt(leg_nm / (float(you["time_s"]) / 3600.0)))
+	else:
+		head.append(UiStrings.s("results_dnf", lang) + " · " + UiStrings.s("results_reached", lang) % [fmt(float(you.get("progress_nm", NAN))), fmt(leg_nm)])
+	var dist := float(you.get("distance_nm", NAN))
+	var el := float(d.get("elapsed_s", NAN))
+	var spd := NAN
+	if is_finite(dist) and is_finite(el) and el > 0.0:
+		spd = dist / (el / 3600.0)
+	var dist_line := UiStrings.s("results_dist", lang) % fmt(dist)
+	var speed_line := UiStrings.s("results_speed", lang) % fmt(spd)
+	var tail: PackedStringArray = []
+	tail.append(UiStrings.s("results_helm_manual" if bool(d.get("manual_helm", false)) else "results_helm_auto", lang) + "  ·  " + UiStrings.s("results_restart", lang))
+	var full: PackedStringArray = head.duplicate()
+	full.append(dist_line)
+	full.append(speed_line)
+	full.append_array(tail)
+	if XrMenu.total_rendered_lines(full) <= RESULTS_MAX_LINES:
+		return full
+	var no_dist: PackedStringArray = head.duplicate()
+	no_dist.append(speed_line)
+	no_dist.append_array(tail)
+	if XrMenu.total_rendered_lines(no_dist) <= RESULTS_MAX_LINES:
+		return no_dist
+	var short: PackedStringArray = head.duplicate()
+	short.append_array(tail)
+	return short
+
+static func results_text(lang: String, d: Dictionary) -> String:
+	return "\n".join(results_lines(lang, d))
 
 ## Build the (hidden) panel under the boat, so it is locked to the cockpit.
 func attach(boat: Node3D, cam: Camera3D) -> void:
@@ -154,6 +230,28 @@ func attach(boat: Node3D, cam: Camera3D) -> void:
 	mat.render_priority = 20
 	backing.material_override = mat
 	root.add_child(backing)
+	results_root = Node3D.new()
+	results_root.name = "ResultsPanel"
+	results_root.visible = false
+	boat.add_child(results_root)
+	results_label = Label3D.new()
+	results_label.name = "ResultsText"
+	results_label.pixel_size = PANEL_PIXEL_SIZE
+	results_label.font_size = PANEL_FONT_SIZE
+	results_label.outline_size = 10
+	results_label.line_spacing = CREDITS_LINE_SPACING_PX
+	results_label.width = PANEL_WIDTH_PX
+	results_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	results_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	results_label.position.x = -0.5 * PANEL_WIDTH_PX * PANEL_PIXEL_SIZE
+	results_label.font = credits_font
+	results_label.no_depth_test = true
+	results_label.render_priority = 21
+	results_root.add_child(results_label)
+	results_backing = MeshInstance3D.new()
+	results_backing.mesh = QuadMesh.new()
+	results_backing.material_override = mat
+	results_root.add_child(results_backing)
 
 ## The "Sun: n/a" / "Soleil : n/a" line is taken out of the vertical stack and
 ## drawn at the right end of the title row, so it costs no extra line.
@@ -209,6 +307,35 @@ func set_open(value: bool) -> void:
 		place_credits()
 	is_open = value
 	root.visible = value
+
+## PICO-45: results panel open or closed (placed like the Credits panel).
+func set_results_open(value: bool) -> void:
+	if results_root == null:
+		return
+	if value and not results_open and _cam != null and _boat != null and _cam.is_inside_tree():
+		var fwd := -_cam.global_transform.basis.z
+		var target := Transform3D(_cam.global_transform.basis.orthonormalized(), _cam.global_position + fwd * PANEL_DISTANCE_M)
+		results_root.transform = _boat.global_transform.affine_inverse() * target
+	results_open = value
+	results_root.visible = value
+
+func set_results_text(text: String) -> void:
+	if results_label != null and results_label.text != text:
+		results_label.text = text
+	fit_results()
+
+## Same backing fit as fit() (no sun label).
+func fit_results() -> void:
+	if results_label == null or results_backing == null:
+		return
+	var box := results_label.get_aabb()
+	if box.size.x <= 0.0 or box.size.y <= 0.0:
+		return
+	results_label.position.y = 0.5 * CREDITS_LINE_SPACING_PX * PANEL_PIXEL_SIZE
+	box.position += Vector3(results_label.position.x, results_label.position.y, 0.0)
+	(results_backing.mesh as QuadMesh).size = Vector2(box.size.x + 2.0 * PANEL_PAD_M, box.size.y + 2.0 * PANEL_PAD_M)
+	var c := box.get_center()
+	results_backing.position = Vector3(c.x, c.y, -0.01)
 
 func set_aux(text: String) -> void:
 	if aux != null:

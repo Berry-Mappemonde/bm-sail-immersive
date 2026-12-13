@@ -2,6 +2,8 @@ class_name UiStrings
 extends RefCounted
 ## PICO-42: one EN/FR table for the visible HUD, date-list and Credits strings.
 ## PICO-43 adds the port diagnostics panel strings (port_*) and hud_at_port.
+## PICO-45 adds the cockpit menu, scenario, stage list, run and results strings
+## (docs/GAME-DESIGN.md section 9; PICO45_KEYS lists them).
 ## No value is invented here: only fixed labels and credit wording that already
 ## stand in docs/DATA_SOURCES.md, THIRD_PARTY_LICENSES, ASSETS.md and SkySun.
 ## Strings that other scripts already own in both languages (sea line in
@@ -113,6 +115,215 @@ const TABLE := {
 		"en": "Stopped at port · I port info",
 		"fr": "À l'arrêt au port · I infos escale",
 	},
+	# PICO-45 (docs/GAME-DESIGN.md section 9): cockpit menu, scenarios, stage list, run HUD and results.
+	"menu_title": {
+		"en": "Menu",
+		"fr": "Menu",
+	},
+	"menu_free": {
+		"en": "Free sail",
+		"fr": "Navigation libre",
+	},
+	"menu_regatta": {
+		"en": "Regatta",
+		"fr": "Régate",
+	},
+	"menu_staged": {
+		"en": "Staged legs",
+		"fr": "Étapes",
+	},
+	"menu_cast_off": {
+		"en": "Cast off",
+		"fr": "Larguer les amarres",
+	},
+	"menu_stop_port": {
+		"en": "Stop at port",
+		"fr": "S'arrêter au port",
+	},
+	"menu_port_info": {
+		"en": "Port info",
+		"fr": "Infos escale",
+	},
+	"menu_next_port": {
+		"en": "Next port",
+		"fr": "Port suivant",
+	},
+	"menu_settings": {
+		"en": "Settings",
+		"fr": "Réglages",
+	},
+	"menu_credits": {
+		"en": "Credits",
+		"fr": "Crédits",
+	},
+	"menu_restart": {
+		"en": "Restart",
+		"fr": "Recommencer",
+	},
+	"menu_resume": {
+		"en": "Resume",
+		"fr": "Reprendre",
+	},
+	"menu_close": {
+		"en": "Close menu",
+		"fr": "Fermer le menu",
+	},
+	"menu_back": {
+		"en": "Back",
+		"fr": "Retour",
+	},
+	"menu_set_language": {
+		"en": "Language: %s",
+		"fr": "Langue : %s",
+	},
+	"menu_lang_name": {
+		"en": "English",
+		"fr": "français",
+	},
+	"menu_set_sound": {
+		"en": "Sound: %s",
+		"fr": "Son : %s",
+	},
+	"menu_set_autopilot": {
+		"en": "Autopilot: %s",
+		"fr": "Pilote auto : %s",
+	},
+	"menu_on": {
+		"en": "on",
+		"fr": "activé",
+	},
+	"menu_off": {
+		"en": "off",
+		"fr": "coupé",
+	},
+	"menu_set_speed": {
+		"en": "Voyage speed: ×%d",
+		"fr": "Vitesse du voyage : ×%d",
+	},
+	"menu_set_date": {
+		"en": "Departure date: %s",
+		"fr": "Date de départ : %s",
+	},
+	"menu_page_next": {
+		"en": "Next page",
+		"fr": "Page suivante",
+	},
+	"menu_page_prev": {
+		"en": "Previous page",
+		"fr": "Page précédente",
+	},
+	"stage_page": {
+		"en": "Page %d/%d",
+		"fr": "Page %d/%d",
+	},
+	"menu_locked_sailing": {
+		"en": "locked while sailing",
+		"fr": "verrouillé en navigation",
+	},
+	"menu_locked_run": {
+		"en": "locked during a run",
+		"fr": "verrouillé pendant une course",
+	},
+	"menu_locked_no_data": {
+		"en": "locked: no baked weather",
+		"fr": "verrouillé : pas de météo enregistrée",
+	},
+	"menu_hint_ray": {
+		"en": "Point, then pull the trigger",
+		"fr": "Visez, puis appuyez sur la gâchette",
+	},
+	"menu_hint_stick": {
+		"en": "or stick up/down, then trigger",
+		"fr": "ou joystick haut/bas, puis gâchette",
+	},
+	"hud_hint_menu": {
+		"en": "[Tab or hold left Menu: menu]",
+		"fr": "[Tab ou Menu gauche maintenu : menu]",
+	},
+	"stage_title": {
+		"en": "Stages",
+		"fr": "Étapes",
+	},
+	"stage_playable": {
+		"en": "playable: first %s nm",
+		"fr": "jouable : %s premiers nm",
+	},
+	"run_prestart": {
+		"en": "At the start: cast off to begin",
+		"fr": "Au départ : larguez pour commencer",
+	},
+	"run_you": {
+		"en": "You",
+		"fr": "Vous",
+	},
+	"run_ghost_a": {
+		"en": "Ghost A · fixed course",
+		"fr": "Fantôme A · cap fixe",
+	},
+	"run_ghost_b": {
+		"en": "Ghost B · best VMG",
+		"fr": "Fantôme B · meilleur VMG",
+	},
+	"run_gap": {
+		"en": "%s  %s nm",
+		"fr": "%s  %s nm",
+	},
+	"run_gap_legend": {
+		"en": "+ = ahead of you",
+		"fr": "+ = devant vous",
+	},
+	"run_limit": {
+		"en": "Run limit: %d h of voyage time",
+		"fr": "Limite de la course : %d h de temps de voyage",
+	},
+	"results_title": {
+		"en": "Results",
+		"fr": "Résultats",
+	},
+	"results_scale": {
+		"en": "Voyage speed ×%d",
+		"fr": "Vitesse du voyage ×%d",
+	},
+	"results_time": {
+		"en": "Elapsed (voyage time): %s",
+		"fr": "Temps écoulé (temps de voyage) : %s",
+	},
+	"results_row": {
+		"en": "%s  %s  %s",
+		"fr": "%s  %s  %s",
+	},
+	"results_dnf": {
+		"en": "DNF (did not finish)",
+		"fr": "DNF (n'a pas fini)",
+	},
+	"results_reached": {
+		"en": "Reached %s of %s nm",
+		"fr": "Atteint : %s sur %s nm",
+	},
+	"results_dist": {
+		"en": "Distance sailed: %s nm",
+		"fr": "Distance parcourue : %s nm",
+	},
+	"results_speed": {
+		"en": "Mean speed (estimated polar): %s kn",
+		"fr": "Vitesse moyenne (polaire estimée) : %s kn",
+	},
+	"results_vmg": {
+		"en": "Mean progress along the leg (VMG): %s kn",
+		"fr": "Progression moyenne sur la route (VMG) : %s kn",
+	},
+	"results_helm_auto": {
+		"en": "Helm: autopilot only",
+		"fr": "Barre : pilote seul",
+	},
+	"results_helm_manual": {
+		"en": "Helm: manual input used",
+		"fr": "Barre : barre manuelle utilisée",
+	},
+	"results_restart": {
+		"en": "Menu → Restart",
+		"fr": "Menu → Recommencer",
+	},
 	"credits_title": {
 		"en": "Credits",
 		"fr": "Crédits",
@@ -146,6 +357,62 @@ const TABLE := {
 		"fr": "[K] fermer",
 	},
 }
+
+## PICO-45 keys (docs/GAME-DESIGN.md section 9), checked by _pico45_strings_en_fr.
+const PICO45_KEYS: PackedStringArray = [
+	"menu_title",
+	"menu_free",
+	"menu_regatta",
+	"menu_staged",
+	"menu_cast_off",
+	"menu_stop_port",
+	"menu_port_info",
+	"menu_next_port",
+	"menu_settings",
+	"menu_credits",
+	"menu_restart",
+	"menu_resume",
+	"menu_close",
+	"menu_back",
+	"menu_set_language",
+	"menu_lang_name",
+	"menu_set_sound",
+	"menu_set_autopilot",
+	"menu_on",
+	"menu_off",
+	"menu_set_speed",
+	"menu_set_date",
+	"menu_page_next",
+	"menu_page_prev",
+	"stage_page",
+	"menu_locked_sailing",
+	"menu_locked_run",
+	"menu_locked_no_data",
+	"menu_hint_ray",
+	"menu_hint_stick",
+	"hud_hint_menu",
+	"stage_title",
+	"stage_playable",
+	"run_prestart",
+	"run_you",
+	"run_ghost_a",
+	"run_ghost_b",
+	"run_gap",
+	"run_gap_legend",
+	"run_limit",
+	"results_title",
+	"results_scale",
+	"results_time",
+	"results_row",
+	"results_dnf",
+	"results_reached",
+	"results_dist",
+	"results_speed",
+	"results_vmg",
+	"results_helm_auto",
+	"results_helm_manual",
+	"results_restart",
+]
 
 ## Lines of the Credits panel, in order. The sky credit is SkySun's own constant.
 const CREDITS_KEYS: PackedStringArray = [

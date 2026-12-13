@@ -53,6 +53,7 @@ func _finish() -> void:
 	_ok = _pico43_hidden_while_sailing() and _ok
 	_ok = _pico43_out_of_coverage() and _ok
 	_ok = _pico43_strings_legibility() and _ok
+	_ok = _pico45() and _ok
 	print("SELFTEST ", "PASS" if _ok else "FAIL")
 	quit(0 if _ok else 1)
 
@@ -2565,3 +2566,844 @@ func _pico43_strings_legibility() -> bool:
 	ok = ok and hud_ok
 	return ok
 
+
+
+## ---------------------------------------------------------------- PICO-45 --
+## Game loop (docs/GAME-DESIGN.md section 8): leg progress credit, scenario run,
+## ghosts, beacons, cockpit menu, scenarios, stage list, results and strings.
+
+## Fixed test step: 1/60 s of real time per frame (the headless tests only; on a
+## device the frame steps differ, docs/GAME-DESIGN.md 2.1 Determinism).
+const PICO45_DT := 1.0 / 60.0
+const PICO45_LEG := "res://data/leg-larochelle-60nm.json"
+var _pico45_polar: Polar
+
+func _pico45() -> bool:
+	_pico45_polar = Polar.new()
+	_pico45_polar.load_csv("res://data/cruising-cat-46-estimate.txt")
+	var ok := true
+	ok = _pico45_vmg_progress() and ok
+	ok = _pico45_run_state_machine() and ok
+	ok = _pico45_finish_interpolation() and ok
+	ok = _pico45_rank_ties_dnf() and ok
+	ok = _pico45_ghost_deterministic() and ok
+	ok = _pico45_ghost_policy_vmg() and ok
+	ok = _pico45_ghost_times() and ok
+	ok = _pico45_beacon_budget() and ok
+	ok = _pico45_gap_line() and ok
+	ok = _pico45_menu_items_state() and ok
+	ok = _pico45_menu_longpress() and ok
+	ok = _pico45_menu_ray_hit() and ok
+	ok = _pico45_menu_stick_step() and ok
+	ok = _pico45_input_collisions() and ok
+	ok = _pico45_menu_modal() and ok
+	ok = _pico45_menu_panel_in_view() and ok
+	ok = _pico45_scripted_regatta() and ok
+	ok = _pico45_locks_in_run() and ok
+	ok = _pico45_port_panel_rule() and ok
+	ok = _pico45_no_data_locked() and ok
+	ok = _pico45_free_sail_unchanged() and ok
+	ok = _pico45_stage_list() and ok
+	ok = _pico45_stage_page_in_view() and ok
+	ok = _pico45_results_text() and ok
+	ok = _pico45_results_in_view() and ok
+	ok = _pico45_strings_en_fr() and ok
+	return ok
+
+func _pico45_vmg_progress() -> bool:
+	var full := LegProgress.credit_nm(1.0, 0.0)
+	var p60 := LegProgress.credit_nm(1.0, 60.0)
+	var m60 := LegProgress.credit_nm(1.0, -60.0)
+	var bounded := true
+	for i in range(-600, 601):
+		var f := LegProgress.factor(float(i) * 0.1)
+		bounded = bounded and f >= 0.5 - 1e-9 and f <= 1.0
+	var beyond := LegProgress.factor(90.0)
+	var nan_ok := LegProgress.credit_nm(NAN, 0.0) == 0.0 and LegProgress.credit_nm(INF, 10.0) == 0.0 and LegProgress.credit_nm(-1.0, 0.0) == 0.0
+	var main_src := FileAccess.get_file_as_string("res://scripts/main.gd")
+	var used := main_src.contains("progress_nm += LegProgress.credit_nm(d_nm, helm.offset_deg)") and main_src.contains("return LegProgress.course_at(leg, nm)")
+	var good := full == 1.0 and absf(p60 - 0.5) < 1e-9 and absf(m60 - 0.5) < 1e-9 and bounded and absf(beyond - 0.5) < 1e-9 and nan_ok and used
+	print("pico45_vmg_progress offset 0 -> ", full, ", +60 -> ", "%.6f" % p60, ", -60 -> ", "%.6f" % m60, ", factor in [0.5, 1] over ±60° ", bounded, ", clamp at 90° -> ", "%.3f" % beyond, ", NaN/inf/negative distance -> 0 ", nan_ok, ", used by main.gd ", used, " ", "OK" if good else "FAIL")
+	return good
+
+func _pico45_run_state_machine() -> bool:
+	var r := ScenarioRun.new()
+	r.prepare(ScenarioRun.MODE_FREE, 60.0)
+	var a := r.state == ScenarioRun.ST_IDLE and not r.cast_off() and not r.is_scenario()
+	r.prepare(ScenarioRun.MODE_REGATTA, 60.0)
+	var b := r.state == ScenarioRun.ST_PRESTART and r.entries.size() == 3 and not r.locks_active() and not r.blocks_port()
+	var c := r.cast_off() and r.state == ScenarioRun.ST_RUNNING and r.locks_active() and r.blocks_port() and not r.cast_off()
+	r.run_s = 3600.0
+	r.advance(ScenarioRun.ID_YOU, 59.0, 61.0, 2.0, 3000.0, 3600.0)
+	r.update_state()
+	var d := r.state == ScenarioRun.ST_FINISHED and is_equal_approx(float(r.entry(ScenarioRun.ID_YOU)["finish_s"]), 3300.0) and not r.locks_active() and r.blocks_port()
+	r.prepare(ScenarioRun.MODE_STAGED, 60.0)
+	r.cast_off()
+	var lim := r.limit_s()
+	r.run_s = lim
+	r.advance(ScenarioRun.ID_YOU, 40.0, 41.0, 1.0, lim - 100.0, lim)
+	r.update_state()
+	var e := r.state == ScenarioRun.ST_DNF and bool(r.entry(ScenarioRun.ID_YOU)["dnf"]) and r.entries.size() == 1 and lim == 24.0 * 3600.0
+	r.prepare(ScenarioRun.MODE_REGATTA, 60.0)
+	r.cast_off()
+	r.abandon()
+	var f := r.state == ScenarioRun.ST_DNF and bool(r.entry(ScenarioRun.ID_YOU)["dnf"])
+	var good := a and b and c and d and e and f
+	print("pico45_run_state_machine free idle ", a, ", regatta prestart 3 entries ", b, ", cast off -> running (locks) ", c, ", finish -> finished at 3300 s ", d, ", 24 h limit -> dnf ", e, ", abandon -> dnf ", f, " ", "OK" if good else "FAIL")
+	return good
+
+## Same constant-speed boat, two frame steps: the interpolated finish time is the same.
+func _pico45_finish_interpolation() -> bool:
+	var times: Array[float] = []
+	for step_s in [7.0, 13.0, 241.0]:
+		var r := ScenarioRun.new()
+		r.prepare(ScenarioRun.MODE_STAGED, 60.0)
+		r.cast_off()
+		var t := 0.0
+		var p := 0.0
+		while not r.is_done(r.entry(ScenarioRun.ID_YOU)):
+			var t2 := t + float(step_s)
+			var p2 := 6.0 * t2 / 3600.0
+			r.advance(ScenarioRun.ID_YOU, p, p2, p2 - p, t, t2)
+			t = t2
+			p = p2
+		times.append(float(r.entry(ScenarioRun.ID_YOU)["finish_s"]))
+	var good := absf(times[0] - 36000.0) < 1.0 and absf(times[1] - 36000.0) < 1.0 and absf(times[2] - 36000.0) < 1.0
+	print("pico45_finish_interpolation 60 nm at 6 kn with steps 7 / 13 / 241 s -> finish ", "%.3f" % times[0], " / ", "%.3f" % times[1], " / ", "%.3f" % times[2], " s (expected 36000 within 1 s) ", "OK" if good else "FAIL")
+	return good
+
+func _pico45_rank_ties_dnf() -> bool:
+	var list: Array[Dictionary] = [
+		{"id": "c", "progress_nm": 60.0, "distance_nm": 61.0, "finish_s": 3700.0, "dnf": false},
+		{"id": "a", "progress_nm": 60.0, "distance_nm": 61.0, "finish_s": 3600.2, "dnf": false},
+		{"id": "b", "progress_nm": 60.0, "distance_nm": 61.0, "finish_s": 3600.4, "dnf": false},
+		{"id": "f", "progress_nm": 30.0, "distance_nm": 31.0, "finish_s": NAN, "dnf": true},
+		{"id": "d", "progress_nm": 45.21, "distance_nm": 46.0, "finish_s": NAN, "dnf": true},
+		{"id": "e", "progress_nm": 45.24, "distance_nm": 46.0, "finish_s": NAN, "dnf": true},
+	]
+	var r := ScenarioRun.ranking(list)
+	var got: PackedStringArray = []
+	for row in r:
+		got.append(str(row["id"]) + ":" + ScenarioRun.rank_label(row))
+	var want := "a:1=,b:1=,c:3,e:4=,d:4=,f:6"
+	var good := ",".join(got) == want and not bool(r[3]["finished"]) and is_nan(float(r[3]["time_s"]))
+	var t2 := ScenarioRun.ranking([{"id": "x", "progress_nm": 60.0, "distance_nm": 60.0, "finish_s": 100.0, "dnf": false}, {"id": "y", "progress_nm": 60.0, "distance_nm": 60.0, "finish_s": 101.2, "dnf": false}] as Array[Dictionary])
+	good = good and ScenarioRun.rank_label(t2[0]) == "1" and ScenarioRun.rank_label(t2[1]) == "2"
+	print("pico45_rank_ties_dnf ", ",".join(got), " (want ", want, "; 1 s ties share, next rank skipped, DNFs after finishers by progress, 0.1 nm ties share; 100.0 vs 101.2 s -> 1, 2) ", "OK" if good else "FAIL")
+	return good
+
+## Ghost alone over one baked file, fixed step. Returns {finish_s, progress_nm}.
+func _pico45_sim_ghost(file: String, policy: String, dt: float, scale: float) -> Dictionary:
+	var s := WeatherStore.new()
+	s.load_file(file)
+	var leg := _read_json(PICO45_LEG)
+	var g := GhostAgent.new()
+	g.setup(ScenarioRun.ID_GHOST_A, policy, _pico45_polar)
+	var r := ScenarioRun.new()
+	r.prepare(ScenarioRun.MODE_REGATTA, float(leg["length_nm"]))
+	r.cast_off()
+	var t := 0.0
+	var e := r.entry(ScenarioRun.ID_GHOST_A)
+	var guard := 0
+	while not r.is_done(e) and guard < 2000000:
+		guard += 1
+		var gs := g.step(s, leg, t, dt, scale)
+		var t2 := t + float(gs["sim_dt_s"])
+		r.advance(ScenarioRun.ID_GHOST_A, float(gs["progress_prev_nm"]), g.progress_nm, float(gs["distance_nm"]), t, t2)
+		t = t2
+	return {"finish_s": float(e["finish_s"]), "progress_nm": float(e["progress_nm"]), "distance_nm": float(e["distance_nm"])}
+
+func _pico45_ghost_deterministic() -> bool:
+	var f := WeatherStore.list_baked()[0]
+	var a := _pico45_sim_ghost(f, GhostAgent.POLICY_VMG, PICO45_DT, ScenarioRun.RUN_DEFAULT_SCALE)
+	var b := _pico45_sim_ghost(f, GhostAgent.POLICY_VMG, PICO45_DT, ScenarioRun.RUN_DEFAULT_SCALE)
+	var src := FileAccess.get_file_as_string("res://scripts/ghost_agent.gd")
+	var no_rng := not src.contains("randf") and not src.contains("randi") and not src.contains("RandomNumberGenerator") and src.length() > 0
+	var good := float(a["finish_s"]) == float(b["finish_s"]) and is_finite(float(a["finish_s"])) and no_rng
+	print("pico45_ghost_deterministic ", f.get_file(), " vmg run 1 ", "%.6f" % float(a["finish_s"]), " s, run 2 ", "%.6f" % float(b["finish_s"]), " s (identical ", float(a["finish_s"]) == float(b["finish_s"]), "); ghost_agent.gd has no randf / randi / RandomNumberGenerator ", no_rng, " ", "OK" if good else "FAIL")
+	return good
+
+func _pico45_ghost_policy_vmg() -> bool:
+	var ok := true
+	var phys := BoatPhysics.new()
+	phys.polar = _pico45_polar
+	var leg := _read_json(PICO45_LEG)
+	var checked := 0
+	for f in WeatherStore.list_baked():
+		var s := WeatherStore.new()
+		s.load_file(f)
+		for hour in [0.0, 11.0, 23.0, 47.0]:
+			for nm in [0.0, 5.0, 15.0, 30.0, 59.0]:
+				var tws := s.at(nm, hour, "wind_speed_10m")
+				var wdir := s.at(nm, hour, "wind_direction_10m")
+				var hs := s.at(nm, hour, "wave_height")
+				var course := LegProgress.course_at(leg, nm)
+				var pick := GhostAgent.best_offset(_pico45_polar, phys, tws, wdir, hs, course, 0.0)
+				var best_o := 0.0
+				var best_v := -INF
+				for k in range(-12, 13):
+					var o := float(k) * 5.0
+					var twa := HelmInput.twa_deg(wdir, course + o)
+					var v := _pico45_polar.speed(twa, tws) * phys._wave_factor(hs) * cos(deg_to_rad(o))
+					if v > best_v or (v == best_v and (absf(o) < absf(best_o) or (absf(o) == absf(best_o) and o < best_o))):
+						best_v = v
+						best_o = o
+				var good := bool(pick["ok"]) and float(pick["offset_deg"]) == best_o and float(pick["vmg"]) >= best_v
+				if not good:
+					print("FAIL pico45 vmg ", f.get_file(), " h", hour, " nm", nm, " pick ", pick, " brute ", best_o, " ", best_v)
+				ok = ok and good
+				checked += 1
+	# Hysteresis: a change of side needs 5 % more VMG than the best on the current side.
+	var hy := GhostAgent.best_offset(_pico45_polar, phys, 14.0, 0.0, 0.5, 0.0, 30.0)
+	var same_side := float(hy["offset_deg"]) >= 0.0
+	var tie_ok := GhostAgent._better(-5.0, 1.0, 5.0, 1.0) and GhostAgent._better(0.0, 1.0, -5.0, 1.0) and not GhostAgent._better(5.0, 1.0, -5.0, 1.0)
+	ok = ok and same_side and tie_ok and GhostAgent.candidates().size() == 25
+	print("pico45_ghost_policy_vmg ", checked, " baked points (4 files x 4 hours x 5 positions): chosen offset = brute-force best of the 25 candidates (-60..+60 by 5°, ties smaller |offset| then negative); dead upwind from +30° stays on its side ", same_side, " (best any side ", hy["best_any_deg"], "°, kept ", hy["offset_deg"], "°); tie rule ", tie_ok, " ", "OK" if ok else "FAIL")
+	return ok
+
+func _pico45_ghost_times() -> bool:
+	var ok := true
+	var lim := ScenarioRun.RUN_LIMIT_H * 3600.0
+	var slowest := 0.0
+	for f in WeatherStore.list_baked():
+		var a := _pico45_sim_ghost(f, GhostAgent.POLICY_COURSE, PICO45_DT, ScenarioRun.RUN_DEFAULT_SCALE)
+		var b := _pico45_sim_ghost(f, GhostAgent.POLICY_VMG, PICO45_DT, ScenarioRun.RUN_DEFAULT_SCALE)
+		var ta := float(a["finish_s"])
+		var tb := float(b["finish_s"])
+		var good := is_finite(ta) and is_finite(tb) and ta <= lim and tb <= lim
+		slowest = maxf(slowest, maxf(ta, tb))
+		print("pico45_ghost_times ", f.get_file(), " at x", int(ScenarioRun.RUN_DEFAULT_SCALE), " step ", "%.4f" % PICO45_DT, " s: ghost A ", "%.2f" % (ta / 3600.0), " h (", ScenarioRun.fmt_time(ta), "), ghost B ", "%.2f" % (tb / 3600.0), " h (", ScenarioRun.fmt_time(tb), "); real min at x120 ", "%.1f" % (ta / 120.0 / 60.0), " / ", "%.1f" % (tb / 120.0 / 60.0), ", at x240 ", "%.1f" % (ta / 240.0 / 60.0), " / ", "%.1f" % (tb / 240.0 / 60.0), "; water distance A ", "%.1f" % float(a["distance_nm"]), " nm, B ", "%.1f" % float(b["distance_nm"]), " nm ", "OK" if good else "FAIL")
+		ok = ok and good
+	print("pico45_ghost_times slowest ghost ", "%.2f" % (slowest / 3600.0), " h within the ", ScenarioRun.RUN_LIMIT_H, " h run limit ", "OK" if ok else "FAIL")
+	return ok
+
+func _pico45_beacon_budget() -> bool:
+	var tris := 0
+	var draws := 0
+	var flat := true
+	var holder := Node3D.new()
+	root.add_child(holder)
+	for c in [Color(1, 0, 0), Color(0, 0, 1)]:
+		var b := GhostBeacon.new()
+		b.build(c)
+		holder.add_child(b)
+		for n in b.get_children():
+			if n is MeshInstance3D:
+				var mi := n as MeshInstance3D
+				draws += mi.mesh.get_surface_count()
+				for s in mi.mesh.get_surface_count():
+					tris += _surface_tris(mi.mesh, s)
+					var mat := mi.mesh.surface_get_material(s) as StandardMaterial3D
+					flat = flat and mat != null and mat.albedo_texture == null and mat.shading_mode == BaseMaterial3D.SHADING_MODE_UNSHADED
+			elif n is Label3D:
+				draws += 1
+	holder.queue_free()
+	var good := tris > 0 and tris <= 2000 and draws <= 4 and flat
+	print("pico45_beacon_budget 2 beacons: triangles ", tris, " (limit 2000), draw calls ", draws, " (limit 4; mesh surfaces + 1 per label), flat untextured material ", flat, " ", "OK" if good else "FAIL")
+	return good
+
+func _pico45_gap_line() -> bool:
+	var ahead := HudPanel.gap_line("en", "Ghost A · fixed course", 0.42)
+	var behind := HudPanel.gap_line("fr", "Fantôme B · meilleur VMG", -1.26)
+	var na := HudPanel.gap_line("en", "Ghost A · fixed course", NAN)
+	var good := ahead == "Ghost A · fixed course  +0.4 nm" and behind == "Fantôme B · meilleur VMG  -1.3 nm" and na == "Ghost A · fixed course  n/a nm"
+	var main_src := FileAccess.get_file_as_string("res://scripts/main.gd")
+	good = good and main_src.contains("float(run.entry(g.id).get(\"progress_nm\", NAN)) - minf(progress_nm, run.leg_nm)")
+	# Run HUD lines (gap + legend, gap, run limit, prestart) stay inside the 1920 px frame (8 px rule of _pico26_strings_and_strip).
+	var px_per_m := VIEW_H_PX / (2.0 * 1.5 * tan(deg_to_rad(VIEW_FOV_DEG / 2.0)))
+	var s_px := HudPanel.STRIP_PIXEL_SIZE * px_per_m
+	var widest := 0.0
+	var widest_line := ""
+	for l in ["en", "fr"]:
+		var limit := UiStrings.s("run_limit", l) % int(ScenarioRun.RUN_LIMIT_H)
+		for line in [HudPanel.gap_line(l, UiStrings.s("run_ghost_a", l), -12.34) + "  ·  " + UiStrings.s("run_gap_legend", l), HudPanel.gap_line(l, UiStrings.s("run_ghost_b", l), -12.34), limit, UiStrings.s("run_prestart", l)]:
+			var w := ThemeDB.fallback_font.get_string_size(str(line), HORIZONTAL_ALIGNMENT_LEFT, -1, HudPanel.STRIP_FONT_SIZE).x * s_px
+			if w > widest:
+				widest = w
+				widest_line = str(line)
+	var width_ok := (VIEW_W_PX - widest) / 2.0 >= STRIP_MIN_MARGIN_PX
+	print("pico45_gap_line run HUD lines: widest ", "%.0f" % widest, " px of 1920, margin ", "%.1f" % ((VIEW_W_PX - widest) / 2.0), " px (min ", STRIP_MIN_MARGIN_PX, ") [", widest_line, "] ", "OK" if width_ok else "FAIL")
+	good = good and width_ok
+	print("pico45_gap_line [", ahead, "] [", behind, "] [", na, "] (gap = ghost progress - your progress, + = ahead of you, n/a before cast off) ", "OK" if good else "FAIL")
+	return good
+
+func _pico45_menu_items_state() -> bool:
+	var ok := true
+	var expect := {
+		XrMenu.CTX_FREE: "free+,regatta+,staged+,stop_port+,port_info-,next_port+,settings+,credits+,close+",
+		XrMenu.CTX_PORT: "free+,regatta+,staged+,cast_off+,port_info+,next_port+,settings+,credits+,close+",
+		XrMenu.CTX_PRESTART: "free+,regatta+,staged+,cast_off+,port_info+,next_port+,settings+,credits+,restart+,close+",
+		XrMenu.CTX_RUN: "free-,regatta-,staged-,stop_port-,port_info-,next_port-,settings+,credits+,restart+,resume+",
+		XrMenu.CTX_RESULTS: "free+,regatta+,staged+,port_info-,next_port+,settings+,credits+,restart+,close+",
+	}
+	var expect_set := {
+		XrMenu.CTX_RUN: "language+,sound+,autopilot+,speed-,date-,back+",
+	}
+	for c in expect:
+		for lang in ["en", "fr"]:
+			var rows := XrMenu.main_rows({"ctx": c, "lang": lang, "has_data": true})
+			var got: PackedStringArray = []
+			var reasons_ok := true
+			for r in rows:
+				got.append(str(r["id"]) + ("+" if bool(r["enabled"]) else "-"))
+				if not bool(r["enabled"]):
+					var key: String = "menu_locked_run" if c == XrMenu.CTX_RUN else "menu_locked_sailing"
+					reasons_ok = reasons_ok and str(r["text"]).ends_with(" · " + UiStrings.s(key, lang))
+			var srows := XrMenu.settings_rows({"ctx": c, "lang": lang})
+			var sgot: PackedStringArray = []
+			for r in srows:
+				sgot.append(str(r["id"]) + ("+" if bool(r["enabled"]) else "-"))
+			var swant := str(expect_set.get(c, "language+,sound+,autopilot+,speed+,date+,back+"))
+			var good := ",".join(got) == str(expect[c]) and ",".join(sgot) == swant and reasons_ok and rows.size() <= 10
+			if lang == "en" or not good:
+				print("pico45_menu_items_state ", c, " ", lang, ": ", ",".join(got), " | settings ", ",".join(sgot), " | locked rows show their reason ", reasons_ok, " ", "OK" if good else "FAIL")
+			ok = ok and good
+	return ok
+
+func _pico45_menu_longpress() -> bool:
+	var a := XrMenu.new()
+	a.menu_press()
+	var a_open := a.menu_update(0.59)
+	var a_rel := a.menu_release()
+	var b := XrMenu.new()
+	b.menu_press()
+	var b1 := b.menu_update(0.3)
+	var b2 := b.menu_update(0.3)
+	var b_rel := b.menu_release()
+	var c := XrMenu.new()
+	c.menu_press()
+	c.menu_chord_press()
+	var c_open := c.menu_update(1.0)
+	var c_rel := c.menu_release()
+	var pure := not a_open and a_rel == "short" and not b1 and b2 and b_rel == "" and not c_open and c_rel == "" and XrMenu.LONG_PRESS_S == 0.6
+	# In the scene: the same gestures through main.gd's controller callbacks.
+	var m := _pico45_scene()
+	var menu: XrMenu = m.get("menu") as XrMenu
+	var hp: HudPanel = m.get("hud_panel") as HudPanel
+	m.call("_on_xr_button", "menu_button", "left_hand")
+	m.call("_process", 0.59)
+	m.call("_on_xr_button_released", "menu_button", "left_hand")
+	var s1 := hp.is_open and not menu.is_open
+	m.call("_toggle_credits")
+	m.call("_on_xr_button", "menu_button", "left_hand")
+	m.call("_process", 0.3)
+	m.call("_process", 0.31)
+	var opened := menu.is_open
+	m.call("_on_xr_button_released", "menu_button", "left_hand")
+	var s2 := opened and menu.is_open and not hp.is_open
+	m.call("_on_xr_button", "menu_button", "left_hand")
+	m.call("_on_xr_button_released", "menu_button", "left_hand")
+	var s3 := not menu.is_open and not hp.is_open
+	m.call("_on_xr_button", "menu_button", "left_hand")
+	m.call("_on_xr_button", "select_button", "left_hand")
+	m.call("_process", 1.0)
+	m.call("_on_xr_button_released", "menu_button", "left_hand")
+	var s4 := not menu.is_open and not hp.is_open
+	m.queue_free()
+	var good := pure and s1 and s2 and s3 and s4
+	print("pico45_menu_longpress held 0.59 s then released -> Credits ", a_rel, " (menu ", a_open, "); held 0.6 s -> menu opens ", b2, ", release does nothing ", b_rel == "", "; menu+select chord -> neither ", not c_open and c_rel == "", "; scene: short press Credits ", s1, ", long press menu ", s2, ", short press closes the menu ", s3, ", chord neither ", s4, " ", "OK" if good else "FAIL")
+	return good
+
+func _pico45_scene() -> Node:
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	var m: Node = packed.instantiate()
+	root.add_child(m)
+	m.call("_process", 0.016)
+	return m
+
+func _pico45_menu_ray_hit() -> bool:
+	var ranges: Array[Vector2] = [Vector2(0.5, 0.3), Vector2(0.3, 0.1)]
+	var t := Transform3D.IDENTITY
+	var r0 := XrMenu.hit_row(t, Vector3(0, 0.4, 2), Vector3(0, 0, -1), ranges, 1.0)
+	var r1 := XrMenu.hit_row(t, Vector3(0.5, 0.2, 2), Vector3(0, 0, -1), ranges, 1.0)
+	var miss := XrMenu.hit_row(t, Vector3(5, 0.2, 2), Vector3(0, 0, -1), ranges, 1.0)
+	var miss_y := XrMenu.hit_row(t, Vector3(0, 0.9, 2), Vector3(0, 0, -1), ranges, 1.0)
+	var par := XrMenu.hit_row(t, Vector3(0, 0.2, 2), Vector3(1, 0, 0), ranges, 1.0)
+	var behind := XrMenu.hit_row(t, Vector3(0, 0.2, -2), Vector3(0, 0, -1), ranges, 1.0)
+	var rot := Transform3D(Basis(Vector3.UP, 0.7), Vector3(3, 1, -4))
+	var o := rot * Vector3(0.2, 0.4, 1.5)
+	var d := rot.basis * Vector3(0, 0, -1)
+	var r_rot := XrMenu.hit_row(rot, o, d, ranges, 1.0)
+	var pure := r0 == 0 and r1 == 1 and miss == -1 and miss_y == -1 and par == -1 and behind == -1 and r_rot == 0
+	# On the drawn panel: a ray from the eye to the middle of each row hits that row.
+	var m := _pico45_scene()
+	m.call("_open_menu")
+	var menu: XrMenu = m.get("menu") as XrMenu
+	var cam: Camera3D = m.get("cam") as Camera3D
+	var scene_ok := menu.row_ranges.size() == menu.rows.size() and menu.rows.size() > 0
+	for k in menu.row_ranges.size():
+		var rg := menu.row_ranges[k]
+		var target := menu.root.global_transform * Vector3(0.3, 0.5 * (rg.x + rg.y), 0.0)
+		var hit := menu.hit_from(cam.global_position, target - cam.global_position)
+		scene_ok = scene_ok and hit == k
+	m.queue_free()
+	var good := pure and scene_ok
+	print("pico45_menu_ray_hit synthetic rows 0/1 -> ", r0, "/", r1, ", miss side ", miss, ", miss above ", miss_y, ", parallel ", par, ", plane behind ", behind, ", rotated panel ", r_rot, "; scene eye ray to every row of the open menu hits it ", scene_ok, " ", "OK" if good else "FAIL")
+	return good
+
+func _pico45_menu_stick_step() -> bool:
+	var m := XrMenu.new()
+	var seq: Array[float] = [0.7, 0.9, 0.5, 0.2, -0.65, -0.65, 0.0, 0.59, 0.6]
+	var got: PackedStringArray = []
+	for y in seq:
+		got.append(str(m.stick_update(y)))
+	var want := "-1,0,0,0,1,0,0,0,-1"
+	var good := ",".join(got) == want and XrMenu.STICK_STEP == 0.6 and XrMenu.STICK_REARM == 0.3
+	print("pico45_menu_stick_step y ", seq, " -> ", ",".join(got), " (want ", want, ": one step per push at |y| >= 0.6, re-armed under 0.3) ", "OK" if good else "FAIL")
+	return good
+
+func _pico45_event_codes(action: String) -> PackedStringArray:
+	var out: PackedStringArray = []
+	for ev in InputMap.action_get_events(action):
+		if ev is InputEventKey:
+			var k := ev as InputEventKey
+			out.append("key:%d" % (k.keycode if k.keycode != 0 else k.physical_keycode))
+		elif ev is InputEventJoypadButton:
+			out.append("btn:%d" % (ev as InputEventJoypadButton).button_index)
+		elif ev is InputEventJoypadMotion:
+			out.append("axis:%d" % (ev as InputEventJoypadMotion).axis)
+	return out
+
+func _pico45_input_collisions() -> bool:
+	var new_actions: PackedStringArray = ["menu_toggle", "menu_up", "menu_down", "menu_accept"]
+	var old_actions: PackedStringArray = ["helm_left", "helm_right", "sheet_in", "sheet_out", "helm_centre", "toggle_autopilot", "toggle_mute"]
+	var taken := {}
+	for a in old_actions:
+		for c in _pico45_event_codes(a):
+			taken[c] = a
+	for k in [KEY_L, KEY_K, KEY_O, KEY_I, KEY_J, KEY_B, KEY_N, KEY_COMMA, KEY_PERIOD, KEY_SLASH, KEY_SPACE, KEY_BRACKETLEFT, KEY_BRACKETRIGHT]:
+		taken["key:%d" % k] = "main.gd key"
+	var ok := true
+	var seen := {}
+	var listing: PackedStringArray = []
+	for a in new_actions:
+		var codes := _pico45_event_codes(a)
+		ok = ok and InputMap.has_action(a) and codes.size() >= 2
+		for c in codes:
+			if taken.has(c) or seen.has(c):
+				print("FAIL pico45 input collision ", a, " ", c, " with ", taken.get(c, seen.get(c, "")))
+				ok = false
+			seen[c] = a
+		listing.append(a + "=" + "/".join(codes))
+	var tab_ok := _pico45_event_codes("menu_toggle").has("key:%d" % KEY_TAB) and _pico45_event_codes("menu_toggle").has("btn:6")
+	ok = ok and tab_ok
+	print("pico45_input_collisions ", ", ".join(listing), " share no event with the 7 existing actions or L K O I J B N , . / Space [ ] ", "OK" if ok else "FAIL")
+	return ok
+
+func _pico45_action(m: Node, action: String) -> void:
+	var ev := InputEventAction.new()
+	ev.action = action
+	ev.pressed = true
+	m.call("_unhandled_input", ev)
+
+func _pico45_start_regatta(m: Node) -> void:
+	m.call("_start_scenario", ScenarioRun.MODE_REGATTA)
+	_pico43_key(m, KEY_O)
+	for _i in 30:
+		m.call("_process", PICO45_DT)
+
+func _pico45_menu_modal() -> bool:
+	var m := _pico45_scene()
+	_pico45_start_regatta(m)
+	var run: ScenarioRun = m.get("run") as ScenarioRun
+	var menu: XrMenu = m.get("menu") as XrMenu
+	var helm: HelmInput = m.get("helm") as HelmInput
+	var sound: SoundScape = m.get("sound") as SoundScape
+	var ghosts: Array = m.get("ghosts")
+	var running := run.running()
+	_pico43_key(m, KEY_TAB)
+	var opened := menu.is_open
+	var before := [float(m.get("sim_s")), float(m.get("progress_nm")), (ghosts[0] as GhostAgent).progress_nm, (ghosts[1] as GhostAgent).progress_nm, helm.offset_deg, helm.autopilot, sound.is_muted(), int(m.get("file_idx")), helm.centring]
+	Input.action_press("helm_right")
+	Input.action_press("sheet_in")
+	_pico45_action(m, "toggle_autopilot")
+	_pico45_action(m, "toggle_mute")
+	_pico45_action(m, "helm_centre")
+	_pico43_key(m, KEY_N)
+	m.call("_on_xr_button", "ax_button", "right_hand")
+	m.call("_on_xr_button", "primary_click", "left_hand")
+	m.call("_on_xr_button", "select_button", "right_hand")
+	for _i in 20:
+		m.call("_process", PICO45_DT)
+	var after := [float(m.get("sim_s")), float(m.get("progress_nm")), (ghosts[0] as GhostAgent).progress_nm, (ghosts[1] as GhostAgent).progress_nm, helm.offset_deg, helm.autopilot, sound.is_muted(), int(m.get("file_idx")), helm.centring]
+	Input.action_release("helm_right")
+	Input.action_release("sheet_in")
+	var frozen := before == after
+	var hidden := not (m.get("hud") as Label3D).visible and not (m.get("hud_panel") as HudPanel).is_open
+	_pico43_key(m, KEY_TAB)
+	var closed := not menu.is_open
+	var blocked := not menu.sheet_allowed(0.8, 0.0)
+	var still := not menu.sheet_allowed(0.1, 0.5)
+	var rearmed := menu.sheet_allowed(0.1, 0.19)
+	var moving := false
+	var p0 := float(m.get("progress_nm"))
+	for _i in 5:
+		m.call("_process", PICO45_DT)
+	moving = float(m.get("progress_nm")) > p0
+	m.queue_free()
+	var good := running and opened and frozen and hidden and closed and blocked and still and rearmed and moving
+	print("pico45_menu_modal running regatta, Tab opens ", opened, "; 20 frames with helm, sheet, autopilot, mute, centre, N, A/X, thumbstick click, right select -> clock, progress, both ghosts, helm, autopilot, mute, date unchanged ", frozen, ", HUD hidden ", hidden, "; Tab closes ", closed, "; sheet blocked while a trigger >= 0.2 ", blocked and still, ", re-armed under 0.2 ", rearmed, "; voyage moves again ", moving, " ", "OK" if good else "FAIL")
+	return good
+
+## Panel geometry shared by the PICO-45 in-view checks (same derivation as
+## _pico42b_panel_in_view and _pico43_strings_legibility). lines: the panel's
+## logical lines; full_width: the backing spans the whole label box (menu).
+func _pico45_in_view(lines: PackedStringArray, full_width: bool) -> Dictionary:
+	# Same font as the panels draw (XrMenu.panel_font: the Credits glyph spacing).
+	var font: Font = XrMenu.panel_font()
+	var back_dist := HudPanel.PANEL_DISTANCE_M + 0.01
+	var px_per_m := VIEW_H_PX / (2.0 * back_dist * tan(deg_to_rad(VIEW_FOV_DEG / 2.0)))
+	var s_px := HudPanel.PANEL_PIXEL_SIZE * px_per_m
+	var pitch := font.get_height(HudPanel.PANEL_FONT_SIZE) + HudPanel.CREDITS_LINE_SPACING_PX
+	var pad_font := HudPanel.PANEL_PAD_M / HudPanel.PANEL_PIXEL_SIZE
+	var box_left_px := VIEW_W_PX / 2.0 - 0.5 * HudPanel.PANEL_WIDTH_PX * s_px
+	var n := XrMenu.total_rendered_lines(lines)
+	var mw := 0.0
+	for l in lines:
+		mw = maxf(mw, XrMenu.widest_line_px(l))
+	if full_width:
+		mw = HudPanel.PANEL_WIDTH_PX
+	var back_h := (float(n) * pitch + 2.0 * pad_font) * s_px
+	var m_v := (VIEW_H_PX - back_h) / 2.0
+	var m_left := box_left_px - pad_font * s_px
+	var m_right := VIEW_W_PX - (box_left_px + (mw + pad_font) * s_px)
+	var cap := _pico42_predicted_cap_px(HudPanel.PANEL_FONT_SIZE, HudPanel.PANEL_PIXEL_SIZE, HudPanel.PANEL_DISTANCE_M)
+	var good := n <= XrMenu.MAX_LINES and m_v >= VIEW_MARGIN_PX and m_left >= VIEW_MARGIN_PX and m_right >= VIEW_MARGIN_PX and cap >= PICO42_MIN_CAP_PX
+	return {"ok": good, "lines": n, "m_v": m_v, "m_left": m_left, "m_right": m_right, "cap": cap, "widest_px": mw * s_px}
+
+func _pico45_view_str(v: Dictionary) -> String:
+	return "rendered lines %d (max %d), margin top/bottom %.1f px, left %.1f px, right %.1f px (min %.0f), cap %.1f px = %.2f %%" % [int(v["lines"]), XrMenu.MAX_LINES, float(v["m_v"]), float(v["m_left"]), float(v["m_right"]), VIEW_MARGIN_PX, float(v["cap"]), float(v["cap"]) / 10.8]
+
+func _pico45_menu_panel_in_view() -> bool:
+	var ok := true
+	var r := RouteStops.new()
+	r.load_file(RouteStops.CATALOGUE_PATH)
+	for lang in ["en", "fr"]:
+		var worst := {}
+		var worst_name := ""
+		for c in [XrMenu.CTX_FREE, XrMenu.CTX_PORT, XrMenu.CTX_PRESTART, XrMenu.CTX_RUN, XrMenu.CTX_RESULTS]:
+			for has_data in [true, false]:
+				for lvl in [XrMenu.LEVEL_MAIN, XrMenu.LEVEL_SETTINGS]:
+					var ctx := {"ctx": c, "lang": lang, "has_data": has_data, "muted": true, "autopilot": false, "scale": 480.0, "date": "2027-05-15", "legs": r.legs, "leg_nm": 60.0}
+					var v := _pico45_in_view(XrMenu.lines_for(lvl, ctx), true)
+					if not bool(v["ok"]):
+						print("FAIL pico45 menu in view ", lang, " ", c, " ", lvl, " ", _pico45_view_str(v))
+						ok = false
+					if worst.is_empty() or int(v["lines"]) > int(worst["lines"]):
+						worst = v
+						worst_name = c + "/" + lvl
+		print("pico45_menu_panel_in_view ", lang, " worst case ", worst_name, ": ", _pico45_view_str(worst), " ", "OK" if ok else "FAIL")
+	return ok
+
+func _pico45_stage_list() -> bool:
+	var r := RouteStops.new()
+	r.load_file(RouteStops.CATALOGUE_PATH)
+	var ok := r.legs.size() == 35
+	var seen := {}
+	var pages := StageList.page_count(r.legs.size())
+	for lang in ["en", "fr"]:
+		for p in pages:
+			for row in StageList.page_rows(r.legs, p, lang, 60.0, true):
+				var i := int(row["leg_index"])
+				var key: String = lang + str(i)
+				ok = ok and not seen.has(key)
+				seen[key] = true
+				var t := str(row["text"])
+				if i == 0:
+					ok = ok and bool(row["enabled"]) and t.contains(UiStrings.s("stage_playable", lang) % "60") and t.contains("1727.1")
+				else:
+					ok = ok and not bool(row["enabled"]) and t.ends_with(UiStrings.s("menu_locked_no_data", lang))
+					for w in [" kn", "Wind", "Vent", " h ", "Hs", "°"]:
+						ok = ok and not t.contains(w)
+				ok = ok and t.contains(RouteStops.leg_display(r.legs[i]))
+	ok = ok and seen.size() == 70
+	var no_data_first := StageList.page_rows(r.legs, 0, "en", 60.0, false)[0]
+	ok = ok and not bool(no_data_first["enabled"])
+	print("pico45_stage_list ", r.legs.size(), " rows from routes-naviguide.json on ", pages, " pages of ", StageList.PAGE_SIZE, ", every row on exactly one page (EN and FR) , only stage 1 playable (first 60 nm), 34 locked \"", UiStrings.s("menu_locked_no_data", "en"), "\" with no weather value; no baked file -> stage 1 locked too ", "OK" if ok else "FAIL")
+	return ok
+
+func _pico45_stage_page_in_view() -> bool:
+	var r := RouteStops.new()
+	r.load_file(RouteStops.CATALOGUE_PATH)
+	# A9: the largest page size (at most 8) for which every page fits, in EN and FR.
+	var largest := 0
+	for size in range(1, 9):
+		var fits := true
+		var n_pages := int(ceil(float(r.legs.size()) / float(size)))
+		for lang in ["en", "fr"]:
+			for p in n_pages:
+				var lines: PackedStringArray = [UiStrings.s("stage_title", lang) + "  ·  " + UiStrings.s("stage_page", lang) % [p + 1, n_pages]]
+				for i in range(p * size, mini(p * size + size, r.legs.size())):
+					lines.append(str(StageList.row(r.legs, i, lang, 60.0, true)["text"]))
+				for k in ["menu_page_next", "menu_page_prev", "menu_back"]:
+					lines.append(UiStrings.s(k, lang))
+				fits = fits and bool(_pico45_in_view(lines, true)["ok"])
+		if fits:
+			largest = size
+	var ok := largest >= 1 and StageList.PAGE_SIZE == largest
+	for lang in ["en", "fr"]:
+		var worst := {}
+		var worst_p := 0
+		for p in StageList.page_count(r.legs.size()):
+			var ctx := {"lang": lang, "legs": r.legs, "leg_nm": 60.0, "has_data": true, "page": p}
+			var v := _pico45_in_view(XrMenu.lines_for(XrMenu.LEVEL_STAGES, ctx), true)
+			ok = ok and bool(v["ok"])
+			if worst.is_empty() or int(v["lines"]) > int(worst["lines"]):
+				worst = v
+				worst_p = p
+		print("pico45_stage_page_in_view ", lang, " page size ", StageList.PAGE_SIZE, " (largest that fits: ", largest, "), worst page ", worst_p + 1, ": ", _pico45_view_str(worst), " ", "OK" if ok else "FAIL")
+	return ok
+
+## Results data like main.gd builds it, for the text and in-view checks.
+func _pico45_results_case(lang: String, label: String, you_finished: bool, ghosts_finished: bool, manual: bool) -> Dictionary:
+	var entries: Array[Dictionary] = [
+		{"id": ScenarioRun.ID_YOU, "progress_nm": 60.0 if you_finished else 41.37, "distance_nm": 63.42, "finish_s": 40213.4 if you_finished else NAN, "dnf": not you_finished},
+		{"id": ScenarioRun.ID_GHOST_A, "progress_nm": 60.0 if ghosts_finished else 52.18, "distance_nm": 60.0, "finish_s": 40213.4 if ghosts_finished else NAN, "dnf": not ghosts_finished},
+		{"id": ScenarioRun.ID_GHOST_B, "progress_nm": 60.0 if ghosts_finished else 49.9, "distance_nm": 66.1, "finish_s": 38001.9 if ghosts_finished else NAN, "dnf": not ghosts_finished},
+	]
+	var ranking := ScenarioRun.ranking(entries)
+	var names := {ScenarioRun.ID_YOU: UiStrings.s("run_you", lang), ScenarioRun.ID_GHOST_A: UiStrings.s("run_ghost_a", lang), ScenarioRun.ID_GHOST_B: UiStrings.s("run_ghost_b", lang)}
+	var you := {}
+	for rr in ranking:
+		if str(rr["id"]) == ScenarioRun.ID_YOU:
+			you = rr
+	return {"scenario_key": "menu_regatta", "mode_label": label, "date": "2027-05-15", "scale": 240.0, "ranking": ranking,
+		"names": names, "you": you, "elapsed_s": 40213.4 if you_finished else 86400.0, "leg_nm": 60.0, "manual_helm": manual}
+
+func _pico45_results_text() -> bool:
+	var ok := true
+	for lang in ["en", "fr"]:
+		var fin := HudPanel.results_text(lang, _pico45_results_case(lang, "Recent replay · archived GFS runs", true, true, false))
+		var need: PackedStringArray = [UiStrings.s("results_title", lang), "Recent replay · archived GFS runs", UiStrings.s("hud_source", lang), "2027-05-15", UiStrings.s("results_scale", lang) % 240,
+			UiStrings.s("run_you", lang), UiStrings.s("run_ghost_a", lang), UiStrings.s("run_ghost_b", lang), "11:10:13", "10:33:22",
+			UiStrings.s("results_time", lang) % "11:10:13", UiStrings.s("results_vmg", lang) % "5.4", UiStrings.s("results_helm_auto", lang), UiStrings.s("results_restart", lang)]
+		var f_ok := true
+		for s in need:
+			if not fin.contains(s):
+				print("FAIL pico45 results ", lang, " missing [", s, "]")
+				f_ok = false
+		f_ok = f_ok and fin.contains("1  ") and fin.contains("2=  ")
+		var dnf := HudPanel.results_text(lang, _pico45_results_case(lang, "Recent replay · archived GFS runs", false, false, true))
+		var d_ok := dnf.contains(UiStrings.s("results_dnf", lang)) and dnf.contains(UiStrings.s("results_reached", lang) % ["41.4", "60.0"]) and not dnf.contains(UiStrings.s("results_time", lang).split("%")[0]) and dnf.contains(UiStrings.s("results_helm_manual", lang))
+		d_ok = d_ok and dnf.contains(UiStrings.s("results_reached", lang) % ["52.2", "60.0"])
+		print("pico45_results_text ", lang, " finish: mode, source, date, voyage speed, 3 ranks with times (tie 2=), elapsed, mean VMG, helm tag, restart hint ", f_ok, "; DNF: \"", UiStrings.s("results_reached", lang) % ["41.4", "60.0"], "\", no elapsed time ", d_ok, " ", "OK" if f_ok and d_ok else "FAIL")
+		ok = ok and f_ok and d_ok
+	return ok
+
+func _pico45_results_in_view() -> bool:
+	var ok := true
+	for lang in ["en", "fr"]:
+		var worst := {}
+		var worst_name := ""
+		var dropped := 0
+		for f in WeatherStore.list_baked():
+			var s := WeatherStore.new()
+			s.load_file(f)
+			for yf in [true, false]:
+				for gf in [true, false]:
+					var lines := HudPanel.results_lines(lang, _pico45_results_case(lang, s.label(lang), yf, gf, true))
+					var dist_shown := "\n".join(lines).contains(UiStrings.s("results_dist", lang).split("%")[0])
+					if not dist_shown:
+						dropped += 1
+					var v := _pico45_in_view(lines, false)
+					ok = ok and bool(v["ok"])
+					if worst.is_empty() or int(v["lines"]) > int(worst["lines"]):
+						worst = v
+						worst_name = f.get_file() + (" finish" if yf else " dnf")
+		print("pico45_results_in_view ", lang, " worst ", worst_name, ": ", _pico45_view_str(worst), "; cases with distance dropped ", dropped, "/16 ", "OK" if ok else "FAIL")
+	return ok
+
+func _pico45_strings_en_fr() -> bool:
+	var re := RegEx.new()
+	re.compile("%[-+0-9.]*[sdf]")
+	var miss := 0
+	var bad_ph: PackedStringArray = []
+	for k in UiStrings.PICO45_KEYS:
+		var en := UiStrings.s(k, "en")
+		var fr := UiStrings.s(k, "fr")
+		if en.strip_edges() == "" or fr.strip_edges() == "":
+			miss += 1
+		var pe: PackedStringArray = []
+		var pf: PackedStringArray = []
+		for mm in re.search_all(en):
+			pe.append(mm.get_string())
+		for mm in re.search_all(fr):
+			pf.append(mm.get_string())
+		if pe != pf:
+			bad_ph.append(k)
+	# The menu hint line is no wider than the widest existing HUD line (8 px margin rule of _pico26_strings_and_strip).
+	var px_per_m := VIEW_H_PX / (2.0 * 1.5 * tan(deg_to_rad(VIEW_FOV_DEG / 2.0)))
+	var s_px := HudPanel.STRIP_PIXEL_SIZE * px_per_m
+	var font := ThemeDB.fallback_font
+	var widest_old := 0.0
+	for l in ["en", "fr"]:
+		for k in ["hud_source", "hud_hint_keys", "hud_hint_more"]:
+			widest_old = maxf(widest_old, font.get_string_size(UiStrings.s(k, l), HORIZONTAL_ALIGNMENT_LEFT, -1, HudPanel.STRIP_FONT_SIZE).x * s_px)
+	var hint_w := 0.0
+	for l in ["en", "fr"]:
+		hint_w = maxf(hint_w, font.get_string_size(UiStrings.s("hud_hint_menu", l), HORIZONTAL_ALIGNMENT_LEFT, -1, HudPanel.STRIP_FONT_SIZE).x * s_px)
+	var strip_has := str(HudPanel.strip("en", {}).get("aux", "")).contains(UiStrings.s("hud_hint_menu", "en"))
+	var hint_ok := hint_w <= widest_old and (VIEW_W_PX - hint_w) / 2.0 >= STRIP_MIN_MARGIN_PX and strip_has
+	var good := miss == 0 and bad_ph.is_empty() and hint_ok and UiStrings.PICO45_KEYS.size() == 52
+	print("pico45_strings_en_fr ", UiStrings.PICO45_KEYS.size(), " new keys, EN and FR non-empty ", miss == 0, ", same % placeholders ", bad_ph.is_empty(), " ", bad_ph, "; menu hint line ", "%.0f" % hint_w, " px <= widest existing HUD line ", "%.0f" % widest_old, " px, in the strip ", strip_has, " ", "OK" if good else "FAIL")
+	return good
+
+## End to end, headless, fixed step: menu -> Regatta -> Cast off -> run -> finish
+## -> results -> Restart, with the keyboard path of the menu (Tab, ↓, Enter).
+## The player does not touch the controls, so the run also checks that an idle
+## boat ties ghost A (_pico45_ghost_a_equals_idle_player).
+func _pico45_menu_pick(m: Node, id: String) -> bool:
+	var menu: XrMenu = m.get("menu") as XrMenu
+	if not menu.is_open:
+		_pico43_key(m, KEY_TAB)
+	var guard := 0
+	while guard < 20 and str(menu.rows[menu.highlight]["id"]) != id:
+		_pico43_key(m, KEY_DOWN)
+		guard += 1
+	if str(menu.rows[menu.highlight]["id"]) != id:
+		return false
+	_pico43_key(m, KEY_ENTER)
+	return true
+
+func _pico45_scripted_regatta() -> bool:
+	var m := _pico45_scene()
+	var run: ScenarioRun = m.get("run") as ScenarioRun
+	var route: RouteStops = m.get("route") as RouteStops
+	var hp: HudPanel = m.get("hud_panel") as HudPanel
+	var menu: XrMenu = m.get("menu") as XrMenu
+	var steps: PackedStringArray = []
+	var ok := run.mode == ScenarioRun.MODE_FREE
+	ok = _pico45_menu_pick(m, XrMenu.R_REGATTA) and ok
+	m.call("_process", PICO45_DT)
+	var pre := run.mode == ScenarioRun.MODE_REGATTA and run.state == ScenarioRun.ST_PRESTART and route.at_port and str(route.active_port()["name"]) == "La Rochelle" and float(m.get("time_scale")) == ScenarioRun.RUN_DEFAULT_SCALE and not menu.is_open
+	steps.append("regatta prestart at La Rochelle x240 " + str(pre))
+	ok = _pico45_menu_pick(m, XrMenu.R_CAST_OFF) and ok
+	var cast := run.state == ScenarioRun.ST_RUNNING and not route.at_port
+	steps.append("cast off -> running " + str(cast))
+	var frames := 0
+	var gap_seen := false
+	var aux: Label3D = hp.aux
+	var t0 := Time.get_ticks_msec()
+	while run.running() and frames < 40000:
+		m.call("_process", PICO45_DT)
+		frames += 1
+		if frames == 600:
+			gap_seen = aux.text.contains(UiStrings.s("run_gap_legend", str(m.get("lang"))))
+	var ms := Time.get_ticks_msec() - t0
+	m.call("_process", PICO45_DT)
+	var you := run.entry(ScenarioRun.ID_YOU)
+	var ga := run.entry(ScenarioRun.ID_GHOST_A)
+	var gb := run.entry(ScenarioRun.ID_GHOST_B)
+	var finished := run.state == ScenarioRun.ST_FINISHED and is_finite(float(you["finish_s"])) and run.is_done(ga) and run.is_done(gb)
+	var results := hp.results_open and hp.results_root.visible and hp.results_label.text.contains(UiStrings.s("results_title", str(m.get("lang")))) and not (m.get("hud") as Label3D).visible
+	steps.append("finish after %d frames (%d ms) -> results panel %s" % [frames, ms, str(results)])
+	var ranking := ScenarioRun.ranking(run.entries)
+	var tie := float(you["finish_s"]) == float(ga["finish_s"])
+	var shared := false
+	for r in ranking:
+		if str(r["id"]) == ScenarioRun.ID_YOU:
+			shared = bool(r["shared"]) or ranking.size() == 1
+	var file := (m.get("store") as WeatherStore).path.get_file()
+	print("pico45_ghost_a_equals_idle_player ", file, " x240 step ", "%.4f" % PICO45_DT, " s: you ", ScenarioRun.fmt_time(float(you["finish_s"])), " (", "%.6f" % float(you["finish_s"]), " s), ghost A ", ScenarioRun.fmt_time(float(ga["finish_s"])), " (", "%.6f" % float(ga["finish_s"]), " s), identical ", tie, ", shared rank ", shared, " ", "OK" if tie and shared else "FAIL")
+	ok = ok and tie and shared
+	var locked_port := not route.root.visible
+	ok = _pico45_menu_pick(m, XrMenu.R_RESTART) and ok
+	m.call("_process", PICO45_DT)
+	var restarted := run.state == ScenarioRun.ST_PRESTART and not hp.results_open and float(m.get("progress_nm")) == 0.0 and float(m.get("sim_s")) == 0.0 and route.at_port
+	steps.append("restart -> prestart, results closed " + str(restarted))
+	m.queue_free()
+	ok = ok and pre and cast and finished and results and gap_seen and locked_port and restarted
+	print("pico45_scripted_regatta ", "; ".join(steps), "; ghost gap lines on the HUD ", gap_seen, "; ranking ", ranking.map(func(r: Dictionary) -> String: return str(r["id"]) + " " + ScenarioRun.rank_label(r) + " " + ScenarioRun.fmt_time(float(r["time_s"]))), " ", "OK" if ok else "FAIL")
+	return ok
+
+func _pico45_locks_in_run() -> bool:
+	var m := _pico45_scene()
+	_pico45_start_regatta(m)
+	var run: ScenarioRun = m.get("run") as ScenarioRun
+	var route: RouteStops = m.get("route") as RouteStops
+	var before := [int(m.get("file_idx")), float(m.get("time_scale")), route.at_port, route.port_idx, str(m.get("selected_date")), bool(m.get("date_list_open")), run.state]
+	for k in [KEY_N, KEY_B, KEY_BRACKETRIGHT, KEY_BRACKETLEFT, KEY_O, KEY_J, KEY_COMMA]:
+		_pico43_key(m, k)
+	m.call("_on_xr_button", "ax_button", "right_hand")
+	m.call("_on_xr_button", "by_button", "left_hand")
+	m.call("_process", PICO45_DT)
+	var after := [int(m.get("file_idx")), float(m.get("time_scale")), route.at_port, route.port_idx, str(m.get("selected_date")), bool(m.get("date_list_open")), run.state]
+	var same := before == after and run.running() and float(m.get("progress_nm")) > 0.0
+	# The menu rows are locked too, and a locked row does nothing.
+	m.call("_open_menu")
+	var menu: XrMenu = m.get("menu") as XrMenu
+	var locked_rows := true
+	for r in menu.rows:
+		if str(r["id"]) in [XrMenu.R_FREE, XrMenu.R_REGATTA, XrMenu.R_STAGED, XrMenu.R_STOP_PORT, XrMenu.R_NEXT_PORT, XrMenu.R_PORT_INFO]:
+			locked_rows = locked_rows and not bool(r["enabled"])
+	menu.set_highlight(0)
+	m.call("_menu_activate")
+	var noop := run.running() and run.mode == ScenarioRun.MODE_REGATTA and menu.is_open
+	m.queue_free()
+	var good := same and locked_rows and noop
+	print("pico45_locks_in_run N, B, ], [, O, J, comma, A/X, B/Y during a run -> date, voyage speed, port state, port, list unchanged and still running ", same, "; scenario, stop, port and next-port rows locked ", locked_rows, ", activating a locked row does nothing ", noop, " ", "OK" if good else "FAIL")
+	return good
+
+func _pico45_port_panel_rule() -> bool:
+	var m := _pico45_scene()
+	_pico45_start_regatta(m)
+	var run: ScenarioRun = m.get("run") as ScenarioRun
+	var route: RouteStops = m.get("route") as RouteStops
+	var shown: PackedStringArray = []
+	var ok := true
+	for st in [ScenarioRun.ST_RUNNING, ScenarioRun.ST_FINISHED, ScenarioRun.ST_DNF]:
+		run.state = st
+		route.at_port = true
+		route.panel_open = true
+		m.call("_process", PICO45_DT)
+		_pico43_key(m, KEY_I)
+		m.call("_toggle_port_panel")
+		m.call("_process", PICO45_DT)
+		var hidden := not route.root.visible and not route.panel_visible() and not route.at_port
+		shown.append(st + " hidden " + str(hidden))
+		ok = ok and hidden
+	# In prestart (at the start line) the panel works as in PICO-43.
+	m.call("_start_scenario", ScenarioRun.MODE_REGATTA)
+	m.call("_process", PICO45_DT)
+	var pre_ok := run.state == ScenarioRun.ST_PRESTART and route.root.visible
+	m.queue_free()
+	ok = ok and pre_ok
+	print("pico45_port_panel_rule forced at_port + panel_open + I key: ", ", ".join(shown), "; prestart at the start line shows it ", pre_ok, " ", "OK" if ok else "FAIL")
+	return ok
+
+func _pico45_no_data_locked() -> bool:
+	var rows := XrMenu.main_rows({"ctx": XrMenu.CTX_FREE, "lang": "en", "has_data": false})
+	var ok := true
+	for r in rows:
+		if str(r["id"]) in [XrMenu.R_REGATTA, XrMenu.R_STAGED]:
+			ok = ok and not bool(r["enabled"]) and str(r["text"]).ends_with(UiStrings.s("menu_locked_no_data", "en"))
+	var m := _pico45_scene()
+	m.set("no_data", true)
+	(m.get("store") as WeatherStore).data = {}
+	m.call("_start_scenario", ScenarioRun.MODE_REGATTA)
+	m.call("_start_scenario", ScenarioRun.MODE_STAGED)
+	var run: ScenarioRun = m.get("run") as ScenarioRun
+	var scene_ok := run.mode == ScenarioRun.MODE_FREE and run.state == ScenarioRun.ST_IDLE
+	m.queue_free()
+	ok = ok and scene_ok
+	print("pico45_no_data_locked no baked file: Regatta and Staged rows \"", UiStrings.s("menu_locked_no_data", "en"), "\", starting them does nothing (still Free sail) ", scene_ok, " ", "OK" if ok else "FAIL")
+	return ok
+
+func _pico45_free_sail_unchanged() -> bool:
+	var m := _pico45_scene()
+	m.call("_process", PICO45_DT)
+	var run: ScenarioRun = m.get("run") as ScenarioRun
+	var route: RouteStops = m.get("route") as RouteStops
+	var hp: HudPanel = m.get("hud_panel") as HudPanel
+	var menu: XrMenu = m.get("menu") as XrMenu
+	var helm: HelmInput = m.get("helm") as HelmInput
+	var cam: Camera3D = m.get("cam") as Camera3D
+	var beacons: Array = m.get("beacons")
+	var cockpit := (m.get("boat") as Node3D).get_node("Cockpit")
+	var in_cockpit := cockpit.is_ancestor_of(cam)
+	var panels_hidden := not route.root.visible and not hp.root.visible and not hp.results_root.visible and not menu.root.visible and not (beacons[0] as Node3D).visible and not (beacons[1] as Node3D).visible
+	var good := run.mode == ScenarioRun.MODE_FREE and run.state == ScenarioRun.ST_IDLE and helm.autopilot and helm.offset_deg == 0.0 and float(m.get("time_scale")) == 120.0
+	good = good and not route.at_port and panels_hidden and (m.get("hud") as Label3D).visible and in_cockpit and float(m.get("progress_nm")) > 0.0
+	m.queue_free()
+	print("pico45_free_sail_unchanged opens in the cockpit ", in_cockpit, ", Free sail idle, autopilot on, offset 0, voyage x120, underway, no panel or beacon shown ", panels_hidden, ", HUD shown, boat moving ", "OK" if good else "FAIL")
+	return good
