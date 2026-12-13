@@ -268,8 +268,8 @@ static func diag_text(lang: String, p: Dictionary, l: Dictionary, route_source: 
 		if lab == "":
 			lab = str(w.get("mode", "n/a"))
 		var date := str(w.get("date", ""))
-		lines.append(UiStrings.s("port_weather", lang) % [lab, date if date != "" else "n/a", int(maxf(hour, 0.0))])
-		lines.append(UiStrings.s("hud_wind", lang) % [
+		lines.append(UiStrings.s("port_weather", lang) % [lab, date if date != "" else "n/a"])
+		lines.append(UiStrings.s("port_wind", lang) % [int(maxf(hour, 0.0)),
 			HudPanel.fmt(float(w["tws"])), HudPanel.fmt(float(w["gust"])), HudPanel.fmt(float(w["wdir"]), 0)])
 		lines.append(UiStrings.s("port_waves", lang) % [
 			HudPanel.fmt(float(w["hs"]), 2), HudPanel.fmt(float(w["wvper"])), HudPanel.fmt(float(w["wvdir"]), 0)])

@@ -2398,7 +2398,7 @@ func _pico43_hidden_while_sailing() -> bool:
 	var store: WeatherStore = m.get("store") as WeatherStore
 	var lang := str(m.get("lang"))
 	var w := RouteStops.weather_at_port(store, port, sim_h)
-	var wind_line := UiStrings.s("hud_wind", lang) % [HudPanel.fmt(store.at(0.0, sim_h, "wind_speed_10m")), HudPanel.fmt(store.at(0.0, sim_h, "wind_gusts_10m")), HudPanel.fmt(store.at(0.0, sim_h, "wind_direction_10m"), 0)]
+	var wind_line := UiStrings.s("port_wind", lang) % [int(sim_h), HudPanel.fmt(store.at(0.0, sim_h, "wind_speed_10m")), HudPanel.fmt(store.at(0.0, sim_h, "wind_gusts_10m")), HudPanel.fmt(store.at(0.0, sim_h, "wind_direction_10m"), 0)]
 	var shown := route.at_port and route.root.visible and not hud.visible
 	var held := nm1 == nm0 and spd == 0.0
 	var content := txt.contains(str(port["name"])) and txt.contains("46.1541") and txt.contains("-1.167") and route.source_label().contains("@81369d7") and txt.contains("@81369d7 · MIT/Apache-2.0")
@@ -2469,8 +2469,8 @@ func _pico43_out_of_coverage() -> bool:
 	var lr_text := route.label.text
 	var lr_wind := ""
 	for line in lr_text.split("\n"):
-		if line.begins_with(UiStrings.s("hud_wind", "en").substr(0, 4)) or line.begins_with(UiStrings.s("hud_wind", "fr").substr(0, 4)):
-			lr_wind = line
+		if line.contains(" · Wind ") or line.contains(" · Vent "):
+			lr_wind = line.substr(line.find(" · ") + 3)
 	_pico43_key(m, KEY_J)
 	m.call("_process", 0.016)
 	var txt := route.label.text
@@ -2486,7 +2486,7 @@ func _pico43_out_of_coverage() -> bool:
 
 func _pico43_strings_legibility() -> bool:
 	var ok := true
-	var keys: PackedStringArray = ["port_title", "port_coords", "port_leg", "port_leg_na", "port_route_source", "port_weather", "port_weather_na", "port_waves", "port_wind_na", "port_weather_source", "port_hint", "hud_at_port"]
+	var keys: PackedStringArray = ["port_title", "port_coords", "port_leg", "port_leg_na", "port_route_source", "port_weather", "port_wind", "port_weather_na", "port_waves", "port_wind_na", "port_weather_source", "port_hint", "hud_at_port"]
 	var miss := 0
 	var same := 0
 	for k in keys:

@@ -34,6 +34,8 @@ On the PICO 4 controller profile (`/interaction_profiles/bytedance/pico4_control
 
 Other keys (unchanged except the date): B / N previous / next baked date (were ← / →, now the helm), L FR/EN, K Credits panel (PICO-42), M sound on/off (PICO-26), Space pause, `[` / `]` voyage time scale, Shift+F3 performance overlay (debug builds).
 
+PICO-43 port keys (by keycode, matched in `main.gd` like K; no InputMap action, nothing remapped): **O** stop at the active port / cast off, **I** show / hide the port diagnostics panel (only while stopped at a port; underway it stays hidden), **J** next port in the route catalogue. These three letters were not used by any InputMap action (physical or keycode) or by `main.gd`. They have no gamepad or XR binding in this task: every PICO 4 controller button is already bound (A/X, B/Y, grip, menu, select, thumbstick clicks). The help line names O (`[… · P autopilot · O port]` / `[… · P pilote · O port]`); the panel names O, J and I. See `docs/ROUTES.md`.
+
 **Hand tracking and eye input are not supported in v1.** The `godot_openxr_vendors` manual documents hand tracking only for Meta and eye tracking only for Android XR. It has no PICO hand or eye input page. `xr/openxr/extensions/hand_tracking` and `eye_gaze_interaction` stay `false`, and no manifest or permission flag is changed (office hour 9 Dec).
 
 ## Behaviour

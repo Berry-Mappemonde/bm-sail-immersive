@@ -78,12 +78,16 @@ const TABLE := {
 		"fr": "Étape : n/a",
 	},
 	"port_route_source": {
-		"en": "Route: NAVIGUIDE route GeoJSON @%s · %s",
+		"en": "Route: NAVIGUIDE GeoJSON @%s · %s",
 		"fr": "Route : GeoJSON NAVIGUIDE @%s · %s",
 	},
 	"port_weather": {
-		"en": "Weather: %s · %s · t+%02d h",
-		"fr": "Météo : %s · %s · t+%02d h",
+		"en": "Weather: %s · %s",
+		"fr": "Météo : %s · %s",
+	},
+	"port_wind": {
+		"en": "t+%02d h · Wind %s kn (gusts %s) from %s°",
+		"fr": "t+%02d h · Vent %s kn (rafales %s) de %s°",
 	},
 	"port_weather_na": {
 		"en": "Weather: n/a (no baked weather covers this port)",

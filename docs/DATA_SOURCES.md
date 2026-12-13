@@ -31,6 +31,9 @@ The in-app Credits panel shows this sentence (`credits_waves` in `godot/scripts/
 Route leg: first 60 nm of the NAVIGUIDE maritime route (`data/source-route-naviguide-81369d7.geojson`,
 copy of `naviguide-simulator/public/route.geojson`, MIT/Apache-2.0).
 
+Route catalogue (PICO-43): `data/routes-naviguide.json`, all maritime legs, waypoints and ports of the same
+GeoJSON, built offline by `tools/make_routes.py`; provenance, great-circle formula and coverage rule in `docs/ROUTES.md`.
+
 ## Wind vs gust (baker rule, 6 Dec 2026)
 
 Open-Meteo applies the same `wind_speed_unit` to `wind_speed_10m` and `wind_gusts_10m`
