@@ -81,6 +81,7 @@ Original code in this repository is Apache-2.0. See [`LICENSE`](LICENSE).
 - [`THIRD_PARTY_LICENSES`](THIRD_PARTY_LICENSES)
 - [`docs/DOCS-COMPLIANCE.md`](docs/DOCS-COMPLIANCE.md)
 - [`docs/AI-USAGE.md`](docs/AI-USAGE.md)
+- [`docs/GAME-DESIGN.md`](docs/GAME-DESIGN.md) — game loop design (regatta, staged legs, scoring, cockpit menu); a design document, not yet implemented
 
 ## Français
 
@@ -161,3 +162,4 @@ Le code original de ce dépôt est sous Apache-2.0. Voir [`LICENSE`](LICENSE).
 - [`THIRD_PARTY_LICENSES`](THIRD_PARTY_LICENSES)
 - [`docs/DOCS-COMPLIANCE.md`](docs/DOCS-COMPLIANCE.md)
 - [`docs/AI-USAGE.md`](docs/AI-USAGE.md)
+- [`docs/GAME-DESIGN.md`](docs/GAME-DESIGN.md) — conception de la boucle de jeu (régate, étapes, score, menu dans le cockpit) ; document de conception en anglais, pas encore implémenté
