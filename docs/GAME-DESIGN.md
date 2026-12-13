@@ -68,20 +68,20 @@ For orientation, in the estimated polar table (`godot/data/cruising-cat-46-estim
 
 **Locks during a run (after cast off and until results).** Date change (A/X, B/Y, B, N, and the date list), restart-by-date, the voyage speed and the stop/cast-off toggle are locked: today `_load_index` resets progress to 0, so a stray A/X press would silently restart the run. A locked control shows "locked during a run" in the menu and does nothing on the other devices. Language, sound, autopilot, helm, sheet and pause are not locked (they do not change the result), but pause freezes ghosts too.
 
-**Run limit.** 24 h of voyage time after cast off (ASSUMED A3: set so a run lasts at most 6 minutes of real time at the Regatta default ×240, and above the slowest estimated ghost in the table below; far inside the 48 hourly samples of each file). Reaching the limit before the finish is a DNF (section 4).
+**Run limit.** 24 h of voyage time after cast off (ASSUMED A3: set so a run lasts at most 6 minutes of real time at the Regatta default ×240, and above the slowest ghost measured by `_pico45_ghost_times` in the table below; far inside the 48 hourly samples of each file). Reaching the limit before the finish is a DNF (section 4).
 
-**Voyage speed.** The Regatta default is ×240 (ASSUMED A2, from the estimate below: at ×120 ghost A on the 2026-12-10 file would need about 10.6 minutes of real time, over the whole 10-minute session). Choices are ×60, ×120, ×240 and ×480 (the existing doubling and halving steps around 120), picked before cast off and locked during the run. Helm and yaw rates are in real seconds (`docs/CONTROLS.md`), so a higher scale makes each turn cost more voyage time: the ghosts pay it too, and the results panel names the scale.
+**Voyage speed.** The Regatta default is ×240 (ASSUMED A2, checked against the measured table below: at ×120 ghost A on the 2026-12-10 file needs 10.6 minutes of real time, over the whole 10-minute session). Choices are ×60, ×120, ×240 and ×480 (the existing doubling and halving steps around 120), picked before cast off and locked during the run. Helm and yaw rates are in real seconds (`docs/CONTROLS.md`), so a higher scale makes each turn cost more voyage time: the ghosts pay it too, and the results panel names the scale.
 
-**Design estimate of ghost finish times (ASSUMED A11).** A one-off script (not committed, so not reproducible from the repository) stepped the polar and the baked wind by 60 s of voyage time with the rules above, with the wave factor, no speed lag, no leeway, and no yaw-rate delay. PICO-45 replaces this table with committed headless figures (`_pico45_ghost_times`).
+**Ghost finish times, measured by the self-test `_pico45_ghost_times`** (`godot/tests/selftest.gd`). The test runs `GhostAgent` on each of the four baked files with the rules above through the same `BoatPhysics.step` as the player (wave factor, speed lag and the yaw-rate cap included), at the Regatta default ×240, with a fixed frame step of 1/60 s, and prints the finish time of each ghost. The figures are reproducible from the repository by running the Godot self-test. They replace the earlier one-off estimate (former ASSUMED A11), which had no speed lag and no yaw-rate delay.
 
 | Baked file | Ghost A finish (voyage h) | Ghost B finish (voyage h) | Real min at ×120 (A / B) | Real min at ×240 (A / B) |
 |---|---|---|---|---|
-| 2026-07-14 | 19.4 | 11.6 | 9.7 / 5.8 | 4.9 / 2.9 |
-| 2026-12-03 | 13.3 | 12.6 | 6.6 / 6.3 | 3.3 / 3.1 |
-| 2026-12-10 | 21.2 | 10.7 | 10.6 / 5.4 | 5.3 / 2.7 |
-| 2027-05-15 | 9.3 | 8.7 | 4.7 / 4.4 | 2.3 / 2.2 |
+| 2026-07-14 | 19.09 (19:05:20) | 14.28 (14:16:40) | 9.5 / 7.1 | 4.8 / 3.6 |
+| 2026-12-03 | 13.36 (13:21:44) | 12.83 (12:49:38) | 6.7 / 6.4 | 3.3 / 3.2 |
+| 2026-12-10 | 21.21 (21:12:21) | 12.43 (12:26:01) | 10.6 / 6.2 | 5.3 / 3.1 |
+| 2027-05-15 | 9.15 (9:09:10) | 8.91 (8:54:47) | 4.6 / 4.5 | 2.3 / 2.2 |
 
-(Real minutes = voyage hours × 60 / scale. Illustration: 60 nm at 6 kn is 10 h, which is 5 min at ×120.)
+Check of A2 and A3 against these figures: the slowest ghost is ghost A on 2026-12-10 at 21.21 h, under the 24 h run limit (A3 holds) and inside the 48 baked hours; at ×120 the same run would need 10.6 real minutes, over the 10-minute session, and at ×240 it needs 5.3 minutes (A2 holds). Ghost B beats ghost A on every file. (Real minutes = voyage hours × 60 / scale. Illustration: 60 nm at 6 kn is 10 h, which is 5 min at ×120.)
 
 ### 2.2 Staged legs ("circumnavigation")
 
@@ -111,7 +111,7 @@ Design budget per step (ASSUMED A1: sizes chosen so the whole session fits the 1
 | 9 | Results | Mode label, source, date of the conditions, voyage speed, elapsed voyage time, ranking of the three, mean VMG, helm tag (section 4) | 30 s |
 | 10 | Restart or another scenario | Menu → Restart (same date) or choose another scenario or date | 20 s |
 
-Total of the steps with the 360 s run at its limit: 15 + 15 + 10 + 10 + 20 + 5 + 360 + 30 + 20 = 485 s, about 8.1 minutes, inside 10 minutes. At the estimated ghost times a typical run is 2 to 5 minutes (table in 2.1).
+Total of the steps with the 360 s run at its limit: 15 + 15 + 10 + 10 + 20 + 5 + 360 + 30 + 20 = 485 s, about 8.1 minutes, inside 10 minutes. At the ghost times measured by `_pico45_ghost_times` a run at ×240 lasts 2.2 to 5.3 minutes (table in 2.1).
 
 Onboarding beyond the hint line (a first-60-second tutorial in the cockpit) is PICO-47, not PICO-45.
 
@@ -286,7 +286,7 @@ The two pages word the Technical Implementation criterion differently ("game eng
 ### 7.3 Gaps to state honestly
 
 - The Innovation criterion lists "multi-window spatial layouts, passthrough, hand and eye input, scene understanding". This app uses none of them in v1: the blend mode is opaque (`environment_blend_mode=0`), hand tracking and eye gaze are off. This design adds controller-ray interaction and world-locked panels only. It does not claim the listed capabilities. Any addition (for example passthrough) needs its own task and a manifest decision, and is out of scope here.
-- The Polish criterion says the video must show real captured gameplay from the official emulator. Whether the emulator can drive the held Menu button and the ray is [EMU]. If it cannot, keyboard or gamepad bindings of the same menu are the fallback for the capture, and the doc and video must say which input was used.
+- The Official Rules, section 4 "How To Enter" (Submission Requirements), say the video must be less than three minutes and must include footage of the Project running on the PICO Platform or the official PICO emulator; the Polish criterion (section 6) adds that videos should show real captured gameplay. A run lasts up to 6 real minutes at ×240 (A3), so a video under three minutes cannot show a full run: it shows the menu, the cast-off, part of the run and the results panel, and says so. Whether the emulator can drive the held Menu button and the ray is [EMU]. If it cannot, keyboard or gamepad bindings of the same menu are the fallback for the capture, and the doc and video must say which input was used.
 - No performance figure exists yet; `docs/PERF-BUDGET.md` keeps the targets (average ≥ 30 fps, p95 frame time < 50 ms, no ANR in 10 minutes) as targets.
 
 ## 8. PICO-45 work breakdown
@@ -302,7 +302,7 @@ Scope follows the task list in `docs/PLAN.md`: PICO-45 is "start menu inside the
 | 5 | Menu logic as pure state: rows, enabled-state matrix of 6.5, highlight, Back, long-press detector, ray-plane row hit, thumbstick-Y stepping | add `godot/scripts/xr_menu.gd` | `_pico45_menu_items_state` (every cell of 6.5), `_pico45_menu_longpress` (held 0.59 s then released opens Credits and not the menu; held 0.6 s opens the menu and the release does nothing; menu + select chord opens neither), `_pico45_menu_ray_hit` (synthetic ray hits row k; a miss and a ray parallel to the plane return no row), `_pico45_menu_stick_step` (one step per push, re-armed under 0.3) |
 | 6 | Menu panel in the scene, world-locked, EN/FR; ray line; modal behaviour (pause, input suspension, trigger re-arm); four new InputMap actions | add the panel to `xr_menu.gd` or `hud_panel.gd`; touch `main.gd`, `godot/project.godot` | `_pico45_input_collisions` (the four new actions share no event with the seven existing actions or with the keys L, K, O, I, J, B, N, comma, period, slash, Space, `[`, `]`), `_pico45_menu_modal` (voyage clock and ghosts do not advance while open; helm, sheet, centre, autopilot, date and mute inputs are ignored; the sheet input re-arms after both triggers are below 0.2), `_pico45_menu_panel_in_view` (EN/FR, at most 12 lines, margin ≥ 40 px each side, cap height ≥ 4 %, same rule as `_pico43_strings_legibility`) |
 | 7 | Scenario start from the menu: Free sail (unchanged default), Regatta, Staged legs stage list; locks during a run; the port rule | touch `main.gd`, `route_stops.gd` (read-only use) | `_pico45_scripted_regatta` (scripted, fixed step: menu → Regatta → Cast off → run → finish → results → Restart, end to end), `_pico45_locks_in_run` (A/X, B/Y, B, N, `[`, `]`, O do nothing in a run), `_pico45_port_panel_rule` (panel hidden in running, finished and dnf states, even forced), `_pico45_no_data_locked` (no baked file: Regatta and Staged rows locked), `_pico45_free_sail_unchanged` (the scene still opens in the cockpit in Free sail with autopilot on and no panel) |
-| 8 | Staged legs list from the catalogue with locked stages, paged (page size at most 8 rows, ASSUMED A9: the largest size for which the longest EN and FR page fits the 12-line limit) | touch `xr_menu.gd` or add `stage_list.gd` | `_pico45_stage_list` (35 rows from the file, every row on exactly one page; only stage 1 is playable; every other row locked with the "no baked weather" reason; no weather value shown for a locked row), `_pico45_stage_page_in_view` (each page of the longest EN and FR names inside the frame, at most 12 lines) |
+| 8 | Staged legs list from the catalogue with locked stages, paged (page size 3 rows, ASSUMED A9: the largest size for which the longest EN and FR page fits the 12-line limit) | touch `xr_menu.gd` or add `stage_list.gd` | `_pico45_stage_list` (35 rows from the file, every row on exactly one page; only stage 1 is playable; every other row locked with the "no baked weather" reason; no weather value shown for a locked row), `_pico45_stage_page_in_view` (each page of the longest EN and FR names inside the frame, at most 12 lines) |
 | 9 | Results panel (DNF case included) | add to `hud_panel.gd` | `_pico45_results_text` (all required fields present in EN and FR; DNF prints "Reached x of 60.0 nm"; no elapsed time for a DNF), `_pico45_results_in_view` (at most 12 lines, in the 1920 × 1080 frame with the margins of `_pico43_strings_legibility`, cap height ≥ 4 %) |
 | 10 | Strings, EN and FR | touch `ui_strings.gd` | `_pico45_strings_en_fr` (every new key of section 9 exists with a non-empty EN and FR value, with the same `%` placeholders in both; the hint line is no wider than the existing widest HUD line, 8 px margin as in `_pico26_strings_and_strip`; `_pico42_legibility` still passes with the extra hint line) |
 | 11 | Documentation | touch `docs/CONTROLS.md` (menu section), `docs/PHYSICS.md`, `docs/PERF-BUDGET.md`, `docs/AI-USAGE.md`; add 1080p screenshots under `docs/screenshots/` | the doc rows exist; the guards below pass |
@@ -385,18 +385,19 @@ Each item is a design choice with no measurement or published source. The reason
 | Id | Item | Value | Reason |
 |---|---|---|---|
 | A1 | Time budget per session step | 15 / 15 / 10 / 10 / 20 / 5 / ≤ 360 / 30 / 20 s (section 3) | Fits the 10-minute session of the brief; nothing was timed. Replaced by headless and emulator figures later. |
-| A2 | Regatta default voyage speed | ×240 | At ×120 the estimated ghost A run on 2026-12-10 is about 10.6 real minutes, over the session; ×240 is the next doubling step of the existing clock. |
-| A3 | Run limit | 24 h of voyage time | 6 real minutes at ×240; above the slowest estimated ghost (21.2 h); inside the 48 baked hours. |
+| A2 | Regatta default voyage speed | ×240 | At ×120 the ghost A run on 2026-12-10 measured by `_pico45_ghost_times` is 10.6 real minutes, over the session; ×240 is the next doubling step of the existing clock. |
+| A3 | Run limit | 24 h of voyage time | 6 real minutes at ×240; above the slowest ghost measured by `_pico45_ghost_times` (ghost A on 2026-12-10, 21.21 h); inside the 48 baked hours. |
 | A4 | Number of ghosts | 2 | One baseline (idle) and one polar-optimal reference; more would add no information and cost frame time. |
 | A5 | Ghost B constants | 300 s decision tick; 5° candidate step; 5 % tack hysteresis | Stop dithering and keep the search small; the candidate range is the existing ±60° clamp. |
 | A6 | Long-press time to open the menu | 0.6 s | Comfort value: long enough not to fire on a short Credits press, short enough to feel direct. No source. |
 | A7 | Thumbstick-Y stepping thresholds | step at \|y\| ≥ 0.6, re-arm under 0.3 | One step per push; above the existing 0.2 deadzone. |
 | A8 | Tie resolution | 1 s of voyage time | Matches the display resolution of the results. |
-| A9 | Stage list page size | at most 8 rows per page | 35 stages cannot fit in 12 lines; the exact size is the largest that passes the in-frame test. |
+| A9 | Stage list page size | 3 rows per page (12 pages) | 35 stages cannot fit in 12 lines; 3 is the largest size for which the longest EN and FR page passes `_pico45_stage_page_in_view` (rows wrap at the panel width). |
 | A10 | Ghost beacon budget | ≤ 2 000 triangles and ≤ 4 draw calls in total | Same style as the existing `docs/PERF-BUDGET.md` rows; to be confirmed by the headless count and later by the emulator. |
-| A11 | Design estimate of ghost finish times | table in 2.1 | One-off script, not committed, no yaw delay or leeway or speed lag; replaced by `_pico45_ghost_times`. |
+| A11 | Ghost finish times | table in 2.1 | No longer assumed: the table in 2.1 is the output of the committed self-test `_pico45_ghost_times`. The row is kept so the ids stay stable. |
+| A12 | Ghost beacon display sizes | cone 6 m high, 0.6 m base radius, 8 segments; drawn 30 m to the side of the leg line; label font 48 at pixel size 0.02 | Readability choice for a marker seen up to the 3000 m far plane; no source. Constants in `godot/scripts/ghost_beacon.gd`. |
 
-The register holds 11 items.
+The register holds 12 items.
 
 ## 11. Sources read for this design
 

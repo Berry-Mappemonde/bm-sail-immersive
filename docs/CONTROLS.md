@@ -134,3 +134,32 @@ Details of the sound: `docs/AUDIO.md`. One new InputMap action, `toggle_mute`, i
 Behaviour: one press toggles. All three layers fade to exactly 0 in 0.15 s (limit 0.2 s) and come back in the same time. The state is kept in `SoundScape`, so it survives a date change (`_apply_date` does not touch it) and the Credits panel. While muted the secondary HUD block shows `Sound off` / `Son coupé`; the help line names the key: `M sound` / `M son` (`docs/screenshots/pico-26-hud-en-muted.png`, `pico-26-hud-fr-muted.png`).
 
 The FR source line now reads `Source :` with U+202F (narrow no-break space) before the colon. The default font draws it (see the FR capture). The widest HUD line, that source line, is 1901 px wide on the 1920 px capture (about 10 px from each edge; the EN line is about 13 px); the self-test `_pico26_strings_and_strip` requires at least 8 px.
+
+## PICO-45 cockpit menu
+
+Code: `godot/scripts/xr_menu.gd` (`XrMenu`: rows, enabled-state matrix, highlight, long press, ray hit, thumbstick stepping, the world-locked panel), wired in `main.gd`. Design: `docs/GAME-DESIGN.md` section 6.
+
+Four new InputMap actions, bound by keycode in `godot/project.godot`. They share no event with the seven existing actions or with the keys L, K, O, I, J, B, N, comma, period, slash, Space, `[`, `]` (self-test `_pico45_input_collisions`):
+
+| Action | Keyboard | Gamepad | EN / FR |
+|---|---|---|---|
+| `menu_toggle` | Tab | Start / Menu (`JOY_BUTTON_START`, button 6) | Open / close the menu · Ouvrir / fermer le menu |
+| `menu_up` | ↑ | D-pad up (button 11) | Previous row · Ligne précédente |
+| `menu_down` | ↓ | D-pad down (button 12) | Next row · Ligne suivante |
+| `menu_accept` | Enter, keypad Enter | A (button 0) | Choose the highlighted row · Choisir la ligne surlignée |
+
+XR controllers (the OpenXR action map is unchanged):
+
+- **Open:** hold the left Menu button for `LONG_PRESS_S` (0.6 s, ASSUMED A6). A shorter press still toggles Credits on release (PICO-42); Menu + select on the left controller (debug performance overlay) opens neither.
+- **Point and choose:** each active controller draws a thin home-made ray (4 mm box); the row it hits is highlighted, and the trigger chooses it. Thumbstick Y steps the highlight one row per push (step at |y| ≥ `STICK_STEP` 0.6, re-arm under `STICK_REARM` 0.3, ASSUMED A7).
+- **Modal:** while the menu or the results panel is open the voyage clock and the ghosts stop, and helm, sheet, centre, autopilot, date and mute inputs are ignored; the grip (and L) still switches FR/EN. After a trigger pull chooses a row the sheet input stays off until both triggers are back under 0.2.
+
+Rows (EN/FR, `ui_strings.gd` keys `menu_*`): Free sail, Regatta, Staged legs (list of the 35 catalogue legs, 3 per page, ASSUMED A9; only stage 1 has baked weather, the others are shown locked with the reason), Cast off, Port info, Next port, Settings (language, sound, autopilot, voyage speed ×60/×120/×240/×480, date), Credits, Restart, Close. A row that cannot act in the current state stays visible and ends with its reason, for example "locked during a run".
+
+**Locks during a run** (after Cast off and until the results): A/X, B/Y, B, N, the date list (comma, period, slash, Enter), `[` / `]` and O do nothing (self-test `_pico45_locks_in_run`). Language, sound, autopilot, helm, sheet and pause are not locked; pause stops the ghosts too.
+
+| Name (`xr_menu.gd`) | Value | Basis |
+|---|---|---|
+| `LONG_PRESS_S` | 0.6 s | ASSUMED A6 comfort value |
+| `STICK_STEP` / `STICK_REARM` | 0.6 / 0.3 | ASSUMED A7, above the 0.2 deadzone |
+| `MAX_LINES` | 12 | Panel line limit of `docs/GAME-DESIGN.md` section 6; checked by `_pico45_menu_panel_in_view` |

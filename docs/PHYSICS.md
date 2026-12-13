@@ -91,6 +91,10 @@ The heading passed to the true-wind angle is the helmed heading from `HelmInput`
 
 **Sheet trim.** The estimated polar already assumes a well-trimmed sail. No source in `docs/POLAR_SOURCES.md` gives a speed loss for a badly trimmed sheet, so no trim-loss coefficient is used. The user's boom angle is drawn, and the HUD shows `Sheet: over-trimmed / eased / trimmed` / `Écoute : bordée / choquée / réglée` against the automatic target `Boat.trim_target_deg` (the rule `|TWA| * 0.55`, clamped 8° to 88°, already used by `Boat.set_trim`). `BoatPhysics` has no sheet input, and speed is unchanged.
 
+## Leg progress (PICO-45)
+
+`LegProgress.credit_nm(distance_nm, offset_deg)` (`godot/scripts/leg_progress.gd`) credits the leg progress with `distance × cos(offset)`, the offset being the helm offset from the leg course clamped to ±60°, so the factor stays between 0.5 and 1. Steering away from the course therefore advances less along the leg (VMG towards the course). A NaN or negative distance credits 0. The player and both Regatta ghosts use this same function (self-test `_pico45_vmg_progress`). With the autopilot on the offset is 0 and the credit is the full distance, as before.
+
 ## What is not in the model
 
 - No multiplier on true wind. Baked `wind_speed_10m` is passed through. An ERA5 factor of 1.05 is not used.

@@ -16,3 +16,4 @@ Third-party licence texts: [`THIRD_PARTY_LICENSES`](THIRD_PARTY_LICENSES).
 No marketplace asset, no brand, no logo. The boat silhouette deliberately avoids a builder's signature
 (hard-top, a production window pattern, a vertical bow, a forward cockpit).
 | Cockpit props (`godot/scripts/cockpit_props.gd`, PICO-22) | home-made helm spokes and pivot, blank instrument pod, winches, cleats, side benches and cushions, cockpit table and companionway step, built at load under the PICO-20 anchors. No downloaded model, no texture | CC0 (home-made) |
+| Ghost beacons, menu panel, results panel and controller ray (`godot/scripts/ghost_beacon.gd`, `godot/scripts/xr_menu.gd`, `godot/scripts/hud_panel.gd`, PICO-45) | home-made at load from Godot primitives: an 8-segment cone in a flat colour with a text label per ghost (no hull silhouette), dark backing quads and a highlight bar behind `Label3D` text, a 4 mm box for the ray. No downloaded model, no texture | CC0 (home-made) |
