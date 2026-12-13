@@ -16,4 +16,6 @@ for dir in data/baked/*/; do
   fi
 done
 cp data/polar/cruising-cat-46-estimate.csv godot/data/cruising-cat-46-estimate.txt; cp data/leg-larochelle-60nm.json godot/data/
+# PICO-43 route and stop catalogue (tools/make_routes.py).
+cp data/routes-naviguide.json godot/data/
 ls -la godot/data

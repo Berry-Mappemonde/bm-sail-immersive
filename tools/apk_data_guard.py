@@ -4,7 +4,8 @@
 Godot's "export all resources" mode does not pack non-resource files. Files
 the project reads at runtime from godot/data/ (extensions .txt, .json, .csv)
 must appear in the debug APK, either as assets/data/<path> or as a path inside
-a Godot PCK member.
+a Godot PCK member. This includes data/routes-naviguide.json (PICO-43 route
+and stop catalogue, read by route_stops.gd).
 
 Stdlib only. A text listing (one pack path per line) can stand in for an APK.
 """

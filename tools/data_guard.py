@@ -2,7 +2,8 @@
 """Fail if a shipped data file lacks provenance or a unit on a numeric field.
 
 Scans data/baked/**/*.json (nested per-leg bakes included), data/polar/*.json,
-data/leg-*.json and the copies in godot/data/**/*.json. Stdlib only. Exit 0
+data/leg-*.json, data/routes-*.json (PICO-43 route catalogue) and the copies in
+godot/data/**/*.json. Stdlib only. Exit 0
 prints one PASS line per file. Exit 1 lists every problem as
 "FAIL <file> <json-path>: <reason>".
 
@@ -23,7 +24,7 @@ Count allow-list (not physical measurements; see docs/DATA_SOURCES.md):
   api_calls  HTTP call count incremented in tools/bake_weather.py
   h          hour index 0..n-1 from range(hours) in the climatology bake
 
-Byte check: every data/baked/**/*.json and data/leg-*.json must have a
+Byte check: every data/baked/**/*.json, data/leg-*.json and data/routes-*.json must have a
 godot/data/ copy at the same relative path (a flat bake stays
 godot/data/<file name>; a per-leg bake stays godot/data/<leg-id>/<file name>)
 with identical bytes. data/polar/*.json is scanned but is not copied into the
@@ -158,6 +159,7 @@ def repo_json_files(root: Path) -> list[Path]:
     if polar.is_dir():
         found += sorted(polar.glob("*.json"))
     found += sorted((root / "data").glob("leg-*.json"))
+    found += sorted((root / "data").glob("routes-*.json"))
     if godot.is_dir():
         found += sorted(p for p in godot.rglob("*.json") if p.is_file())
     seen: set[Path] = set()
@@ -202,10 +204,11 @@ def identity_issues(root: Path) -> list[str]:
     expected: list[tuple[Path, Path]] = []
     for src in baked_json_files(root):
         expected.append((src, godot / src.relative_to(baked)))
-    expected += [
-        (src, godot / src.name)
-        for src in sorted(p for p in (root / "data").glob("leg-*.json") if p.is_file())
-    ]
+    for pattern in ("leg-*.json", "routes-*.json"):
+        expected += [
+            (src, godot / src.name)
+            for src in sorted(p for p in (root / "data").glob(pattern) if p.is_file())
+        ]
     for src, copy in expected:
         src_label = rel_path(root, src)
         copy_label = rel_path(root, copy)
