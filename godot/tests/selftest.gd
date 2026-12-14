@@ -2597,6 +2597,7 @@ func _pico45() -> bool:
 	ok = _pico45_menu_stick_step() and ok
 	ok = _pico45_input_collisions() and ok
 	ok = _pico45_menu_modal() and ok
+	ok = _pico45_helm_frozen() and ok
 	ok = _pico45_menu_panel_in_view() and ok
 	ok = _pico45_scripted_regatta() and ok
 	ok = _pico45_locks_in_run() and ok
@@ -3001,6 +3002,70 @@ func _pico45_start_regatta(m: Node) -> void:
 	_pico43_key(m, KEY_O)
 	for _i in 30:
 		m.call("_process", PICO45_DT)
+
+## While the voyage clock is held, helm offset, yaw and sheet do not move,
+## even with the helm and sheet actions held. Cast off resets the player helm
+## so it starts at offset 0 with the ghosts. An unknown heading may still be
+## placed on the course once (HelmInput.update_helm); that is not a turn.
+func _pico45_helm_frozen() -> bool:
+	var m := _pico45_scene()
+	m.call("_start_scenario", ScenarioRun.MODE_REGATTA)
+	m.call("_process", PICO45_DT)
+	var helm: HelmInput = m.get("helm") as HelmInput
+	var run: ScenarioRun = m.get("run") as ScenarioRun
+	var route: RouteStops = m.get("route") as RouteStops
+	var course := float(m.call("_course_at", 0.0))
+	var prestart := run.state == ScenarioRun.ST_PRESTART and route.at_port
+	helm.autopilot = false
+	helm.offset_deg = 25.0
+	helm.heading_deg = course
+	helm.sheet_deg = 40.0
+	m.set("_heading", course)
+	Input.action_press("helm_right")
+	Input.action_press("sheet_in")
+	for _i in 12:
+		m.call("_process", PICO45_DT)
+	var pre_held := helm.offset_deg == 25.0 and helm.heading_deg == course and helm.sheet_deg == 40.0 and not helm.autopilot and float(m.get("_heading")) == course and float(m.get("sim_s")) == 0.0
+	Input.action_release("helm_right")
+	Input.action_release("sheet_in")
+	m.call("_cast_off")
+	var ghosts: Array = m.get("ghosts")
+	var ga: GhostAgent = ghosts[0]
+	var reset := run.state == ScenarioRun.ST_RUNNING and helm.offset_deg == 0.0 and helm.autopilot and is_nan(helm.heading_deg) and is_nan(helm.sheet_deg) and ga.helm.offset_deg == 0.0 and is_nan(ga.helm.heading_deg)
+	m.call("_process", PICO45_DT)
+	var placed := helm.offset_deg == 0.0 and is_equal_approx(helm.heading_deg, float(m.call("_course_at", float(m.get("progress_nm")))))
+	helm.autopilot = false
+	helm.offset_deg = 25.0
+	helm.heading_deg = course
+	helm.sheet_deg = 40.0
+	m.set("_heading", course)
+	m.set("paused", true)
+	var sim_before := float(m.get("sim_s"))
+	var g_before := ga.progress_nm
+	Input.action_press("helm_right")
+	Input.action_press("sheet_in")
+	for _i in 12:
+		m.call("_process", PICO45_DT)
+	var pause_held := helm.offset_deg == 25.0 and helm.heading_deg == course and helm.sheet_deg == 40.0 and float(m.get("_heading")) == course and float(m.get("sim_s")) == sim_before and ga.progress_nm == g_before
+	m.set("paused", false)
+	m.call("_open_menu")
+	for _i in 8:
+		m.call("_process", PICO45_DT)
+	var menu_held := (m.get("menu") as XrMenu).is_open and helm.offset_deg == 25.0 and helm.heading_deg == course and float(m.get("_heading")) == course
+	m.call("_close_menu")
+	run.state = ScenarioRun.ST_FINISHED
+	for _i in 8:
+		m.call("_process", PICO45_DT)
+	var results_held := run.ended() and helm.offset_deg == 25.0 and helm.heading_deg == course and float(m.get("_heading")) == course
+	run.state = ScenarioRun.ST_RUNNING
+	m.call("_process", PICO45_DT)
+	var moved := helm.offset_deg > 25.0 and not is_equal_approx(helm.heading_deg, course) and helm.sheet_deg < 40.0
+	Input.action_release("helm_right")
+	Input.action_release("sheet_in")
+	m.queue_free()
+	var good := prestart and pre_held and reset and placed and pause_held and menu_held and results_held and moved
+	print("pico45_helm_frozen prestart at the line ", prestart, "; 12 frames of helm+sheet while held: offset, heading, sheet unchanged ", pre_held, "; cast off resets player and ghost A to offset 0, heading unknown ", reset, "; first running frame places the heading on the course ", placed, "; pause holds helm, yaw, sheet, clock and ghost A ", pause_held, "; menu holds them ", menu_held, "; results hold them ", results_held, "; the same input moves helm and yaw once the clock runs ", moved, " ", "OK" if good else "FAIL")
+	return good
 
 func _pico45_menu_modal() -> bool:
 	var m := _pico45_scene()

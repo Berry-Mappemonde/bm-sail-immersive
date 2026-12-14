@@ -431,6 +431,9 @@ func _start_scenario(mode: String) -> void:
 		run.prepare(ScenarioRun.MODE_FREE, float(leg["length_nm"]))
 		time_scale = DEFAULT_TIME_SCALE
 		_load_index(file_idx)
+		# _after_date_change resets the boat only for a scenario. Free sail is
+		# idle by then, so put the hull back on the start line here.
+		boat.position = Vector3.ZERO
 		if route.at_port:
 			route.set_at_port(false)
 		return
@@ -449,6 +452,9 @@ func _cast_off() -> void:
 		return
 	route.set_at_port(false)
 	phys_state = BoatPhysics.start_state()
+	# Same start as the ghosts (reset just below): offset 0, heading not yet placed.
+	# A heading set while the clock was held must not carry into the run.
+	helm.reset()
 	for g in ghosts:
 		g.reset()
 	run.cast_off()
@@ -600,6 +606,7 @@ func _menu_activate() -> void:
 			_toggle_mute()
 			menu.redraw(_menu_ctx())
 		XrMenu.R_AUTOPILOT:
+			_note_helm_input()
 			helm.toggle_autopilot()
 			menu.redraw(_menu_ctx())
 		XrMenu.R_SPEED:
@@ -739,6 +746,13 @@ func _process(dt: float) -> void:
 
 	# Helm (PICO-41): autopilot follows the leg course; manual helm offsets it.
 	# The helmed heading is rate-capped (comfort) and is the heading for TWA.
+	# The voyage clock is held at a port, while paused, while the menu is open,
+	# and after the run ends. Helm and sheet get dt 0 for that whole time.
+	# Ghosts only step while the clock runs, so a turn here would be free.
+	# A non-zero axis with dt 0 would still clear the autopilot inside
+	# HelmInput.update_helm, so the axis is ignored too. An unknown heading
+	# (NaN, just after reset) is still placed on the course once; that is not a turn.
+	var held := paused or route.at_port or menu.is_open or run.ended()
 	var keys := HelmInput.read_actions()
 	var xr := _xr_axes()
 	var trig := _xr_triggers()
@@ -748,24 +762,24 @@ func _process(dt: float) -> void:
 		xr = Vector2.ZERO
 	elif not menu.sheet_allowed(trig.x, trig.y):
 		xr.y = 0.0   # sheet re-arm: the trigger pull that chose a row does not pull the sheet
-	var helm_axis := HelmInput.merge_axis(keys.x, xr.x)
-	var sheet_axis := HelmInput.merge_axis(keys.y, xr.y)
+	var helm_axis := 0.0 if held else HelmInput.merge_axis(keys.x, xr.x)
+	var sheet_axis := 0.0 if held else HelmInput.merge_axis(keys.y, xr.y)
+	var helm_dt := 0.0 if held else dt
 	if helm_axis != 0.0:
 		_note_helm_input()
-	var helmed := helm.update_helm(_course_at(progress_nm), helm_axis, dt)
+	var helmed := helm.update_helm(_course_at(progress_nm), helm_axis, helm_dt)
 	if is_finite(helmed):
 		_heading = helmed
 	var twa := NAN
 	if not is_nan(tws):
 		twa = HelmInput.twa_deg(wdir, _heading)   # + = wind from starboard
 	_trim_target = Boat.trim_target_deg(twa)
-	helm.update_sheet(sheet_axis, _trim_target, dt)
+	helm.update_sheet(sheet_axis, _trim_target, helm_dt)
 	if is_finite(twa):
 		boat.set_boom(helm.boom_deg(_trim_target), twa < 0.0)
 	# Speed lag on sim time: the voyage clock goes in, paused is 0 s.
 	# PICO-43: stopped at a port holds the boat like a pause (no voyage time, no distance, 0 kn).
 	# PICO-45: the open menu (modal pause) and a finished run hold it the same way.
-	var held := paused or route.at_port or menu.is_open or run.ended()
 	if route.at_port or menu.is_open or run.ended():
 		dt = 0.0
 	var step := physics.step(phys_state, twa, tws, hs, 0.0 if paused else dt, time_scale)
