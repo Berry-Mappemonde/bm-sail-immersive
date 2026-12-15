@@ -133,6 +133,11 @@ static func baked_sample(weather: Dictionary, leg: Dictionary, progress_nm: floa
 	return {"ok": true, "utc_unix": utc, "lat_deg": latlon.x, "lon_deg": latlon.y}
 
 
+## Leg position at progress_nm. x is latitude, y is longitude. NaN when the
+## points do not carry a finite lat/lon. No position is invented.
+static func track_lat_lon(points: Array, nm: float) -> Vector2:
+	return _track_lat_lon(points, nm)
+
 static func _track_lat_lon(pts: Array, nm: float) -> Vector2:
 	if pts.is_empty() or not is_finite(nm):
 		return Vector2(NAN, NAN)

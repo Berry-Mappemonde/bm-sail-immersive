@@ -35,6 +35,7 @@ func _init() -> void:
 	call_deferred("_finish")
 
 func _finish() -> void:
+	_ok = _pico2_helm_under_10s() and _ok
 	_ok = _cockpit() and _ok
 	_ok = _sky_sun() and _ok
 	_ok = _ocean_surface() and _ok
@@ -49,6 +50,7 @@ func _finish() -> void:
 	_ok = _pico26_mute_frames() and _ok
 	_ok = _pico26_scene() and _ok
 	_ok = _pico26_strings_and_strip() and _ok
+	_ok = _pico2_sonify() and _ok
 	_ok = _pico43_catalogue() and _ok
 	_ok = _pico43_hidden_while_sailing() and _ok
 	_ok = _pico43_out_of_coverage() and _ok
@@ -2173,7 +2175,7 @@ func _pico26_scene() -> bool:
 		print("FAIL pico26 main has no SoundScape")
 		m.queue_free()
 		return false
-	# Player budget: at most 3, mix rate <= 22 050 Hz, buffer <= 0.25 s, 3D on named anchors.
+	# Player budget: at most SoundScape.MAX_PLAYERS, mix rate <= 22 050 Hz, buffer <= 0.25 s, 3D on named anchors.
 	var all_players: Array[Node] = []
 	all_players.append_array(m.find_children("*", "AudioStreamPlayer", true, false))
 	all_players.append_array(m.find_children("*", "AudioStreamPlayer3D", true, false))
@@ -3472,3 +3474,224 @@ func _pico45_free_sail_unchanged() -> bool:
 	m.queue_free()
 	print("pico45_free_sail_unchanged opens in the cockpit ", in_cockpit, ", Free sail idle, autopilot on, offset 0, voyage x120, underway, no panel or beacon shown ", panels_hidden, ", HUD shown, boat moving ", "OK" if good else "FAIL")
 	return good
+
+## From launch (scene in the tree, free sail, autopilot on) a held helm is manual
+## before 10 s of scene time and before 10 s of wall time. The voyage clock is
+## not required: free sail is not stopped at a port.
+func _pico2_helm_under_10s() -> bool:
+	var t0 := Time.get_ticks_usec()
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	var m: Node = packed.instantiate()
+	root.add_child(m)
+	Input.action_press("helm_right")
+	var helm: HelmInput = m.get("helm") as HelmInput
+	var taken := -1.0
+	var manual := false
+	for _i in 600:
+		m.call("_process", 1.0 / 60.0)
+		if helm != null and not helm.autopilot and absf(helm.offset_deg) > 0.0:
+			taken = float(m.get("scene_t"))
+			manual = helm.helm_line("en").begins_with("Helm: manual") and helm.helm_line("fr").begins_with("Barre : manuelle")
+			break
+		if float(m.get("scene_t")) >= 10.0:
+			break
+	Input.action_release("helm_right")
+	var wall := float(Time.get_ticks_usec() - t0) / 1000000.0
+	var at_port: bool = (m.get("route") as RouteStops).at_port
+	var good := taken >= 0.0 and taken < 10.0 and wall < 10.0 and manual and not at_port
+	print("pico2 helm taken in ", "%.4f" % taken, " s of scene time (limit 10 s), wall ", "%.3f" % wall, " s from launch, manual label ", manual, ", not at a port ", not at_port, " ", "OK" if good else "FAIL")
+	m.queue_free()
+	return good
+
+## Swell period from the baked analysis file is a 3D pulse. A file with a null
+## swell stays silent. Ocean current is absent on the shipped bakes, so that
+## layer is silent there and audible only when a finite velocity is supplied.
+## MPA boundaries are audible for a GeoJSON ring (3D ping on a crossing, tone
+## when the point is near the edge). The shipped catalogue is missing, so the
+## running scene stays silent on that layer.
+func _pico2_sonify() -> bool:
+	var ok := true
+	var analysis := WeatherStore.new()
+	var reanalysis := WeatherStore.new()
+	var a_ok := analysis.load_file("res://data/weather-analysis-2026-12-03.json")
+	var r_ok := reanalysis.load_file("res://data/weather-reanalysis-2026-07-14.json")
+	var per := analysis.at(0.0, 0.0, "swell_wave_period")
+	var sh := analysis.at(0.0, 0.0, "swell_wave_height")
+	var sd := analysis.at(0.0, 0.0, "swell_wave_direction")
+	var era_per := reanalysis.at(0.0, 0.0, "swell_wave_period")
+	var era_h := reanalysis.at(0.0, 0.0, "swell_wave_height")
+	var cur := analysis.at(0.0, 0.0, "ocean_current_velocity")
+	var cur_dir := analysis.at(0.0, 0.0, "ocean_current_direction")
+	var gain := SoundScape.swell_gain(per, sh)
+	var env_peak := SoundScape.swell_envelope(per * 0.25, per)
+	var env_quiet := SoundScape.swell_envelope(per * 0.75, per)
+	var env_next := SoundScape.swell_envelope(per * 1.25, per)
+	var maths := a_ok and r_ok and is_finite(per) and per > 0.0 and is_finite(sh) and sh > 0.0 and is_finite(sd)
+	maths = maths and gain > 0.0 and is_equal_approx(env_peak, 1.0) and env_quiet == 0.0 and is_equal_approx(env_next, 1.0)
+	maths = maths and SoundScape.swell_gain(era_per, era_h) == 0.0 and is_nan(era_per)
+	maths = maths and is_nan(cur) and is_nan(cur_dir) and SoundScape.current_gain(cur) == 0.0
+	maths = maths and SoundScape.current_gain(1.5) > 0.0 and SoundScape.current_hz(1.5) > SoundScape.CURRENT_F_BASE_HZ
+	var north := SoundScape.source_local_offset(0.0, 0.0, SoundScape.SOURCE_DISTANCE_M)
+	var east := SoundScape.source_local_offset(90.0, 0.0, SoundScape.SOURCE_DISTANCE_M)
+	var no_bearing := SoundScape.source_local_offset(NAN, 0.0, SoundScape.SOURCE_DISTANCE_M)
+	maths = maths and is_equal_approx(north.z, -SoundScape.SOURCE_DISTANCE_M) and is_equal_approx(north.x, 0.0)
+	maths = maths and is_equal_approx(east.x, SoundScape.SOURCE_DISTANCE_M) and is_equal_approx(east.z, 0.0)
+	maths = maths and no_bearing == Vector3.ZERO
+	print("pico2 swell maths: analysis period ", per, " s height ", sh, " m from ", sd, " deg, gain ", gain, ", reanalysis swell silent ", is_nan(era_per), ", shipped current n/a ", is_nan(cur), " ", "OK" if maths else "FAIL")
+	ok = ok and maths
+
+	var ss := SoundScape.new()
+	ss.set_swell(per, sh, sd)
+	var peak_buf := ss.render_swell(int(0.3 * SoundScape.MIX_RATE), per * 0.25)
+	var peak := 0.0
+	for i in range(peak_buf.size() - 200, peak_buf.size()):
+		peak = maxf(peak, absf(peak_buf[i].x))
+	var trough := ss.render_swell(int(0.05 * SoundScape.MIX_RATE), per * 0.75)
+	var trough_zero := true
+	for v in trough:
+		if v != Vector2.ZERO:
+			trough_zero = false
+	var again := SoundScape.new()
+	again.set_swell(per, sh, sd)
+	var next_buf := again.render_swell(int(0.3 * SoundScape.MIX_RATE), per * 1.25)
+	var next_peak := 0.0
+	for i in range(next_buf.size() - 200, next_buf.size()):
+		next_peak = maxf(next_peak, absf(next_buf[i].x))
+	var era := SoundScape.new()
+	era.set_swell(era_per, era_h, NAN)
+	var era_buf := era.render_swell(int(0.2 * SoundScape.MIX_RATE), 1.0)
+	var era_zero := true
+	for v in era_buf:
+		if v != Vector2.ZERO:
+			era_zero = false
+	var heard := peak > 0.05 and next_peak > 0.05 and trough_zero and era_zero
+	print("pico2 swell audible: peak ", "%.3f" % peak, " one period later ", "%.3f" % next_peak, ", quiet half exact 0 ", trough_zero, ", reanalysis buffer exact 0 ", era_zero, " ", "OK" if heard else "FAIL")
+	ok = ok and heard
+
+	var cur_ss := SoundScape.new()
+	cur_ss.set_current(1.5, 90.0)
+	var cur_buf := cur_ss.render_current(int(0.3 * SoundScape.MIX_RATE))
+	var cur_peak := 0.0
+	for i in range(cur_buf.size() - 200, cur_buf.size()):
+		cur_peak = maxf(cur_peak, absf(cur_buf[i].x))
+	var cur_miss := SoundScape.new()
+	cur_miss.set_current(cur, cur_dir)
+	var miss_buf := cur_miss.render_current(int(0.1 * SoundScape.MIX_RATE))
+	var miss_zero := true
+	for v in miss_buf:
+		if v != Vector2.ZERO:
+			miss_zero = false
+	var cur_ok := cur_peak > 0.05 and miss_zero and cur_ss._current_towards == 90.0 and is_nan(cur_miss._current_towards)
+	print("pico2 current audible when velocity is finite (peak ", "%.3f" % cur_peak, "), shipped n/a buffer exact 0 ", miss_zero, " ", "OK" if cur_ok else "FAIL")
+	ok = ok and cur_ok
+
+	var square := '{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"site_id":"test-square","site_name":""},"geometry":{"type":"Polygon","coordinates":[[[0.0,0.0],[1.0,0.0],[1.0,1.0],[0.0,1.0],[0.0,0.0]],[[0.4,0.4],[0.6,0.4],[0.6,0.6],[0.4,0.6],[0.4,0.4]]]}}]}'
+	var areas := SoundScape.areas_from_text(square)
+	var hole := not SoundScape.areas_contain(0.5, 0.5, areas)
+	var inside := SoundScape.areas_contain(0.2, 0.2, areas)
+	var outside := not SoundScape.areas_contain(2.0, 2.0, areas)
+	var named := str(areas[0]["id"]) == "test-square" and str(areas[0]["name"]) == ""
+	var near := SoundScape.nearest_boundary(0.5, -0.001, areas)
+	var near_gain := SoundScape.mpa_gain(float(near["dist_m"]))
+	var deep := SoundScape.mpa_gain(float(SoundScape.nearest_boundary(0.2, 0.2, areas)["dist_m"]))
+	var geom_ok := areas.size() == 1 and hole and inside and outside and named and near_gain > 0.0 and deep == 0.0 and not bool(near["inside"])
+	print("pico2 mpa geometry: inside the ring ", inside, ", hole is outside ", hole, ", near-edge gain ", "%.3f" % near_gain, " m ", near["dist_m"], ", deep interior tone 0 ", deep == 0.0, ", empty name kept ", named, " ", "OK" if geom_ok else "FAIL")
+	ok = ok and geom_ok
+
+	var edge := SoundScape.new()
+	edge.set_areas(areas)
+	var first := edge.observe_position(-0.001, 0.5, 0.0)
+	var tone := edge.render_mpa(int(0.3 * SoundScape.MIX_RATE))
+	var tone_peak := 0.0
+	for i in range(tone.size() - 200, tone.size()):
+		tone_peak = maxf(tone_peak, absf(tone[i].x))
+	var crossed := edge.observe_position(0.2, 0.2, 0.0)
+	var ping := edge.render_mpa(int(0.2 * SoundScape.MIX_RATE))
+	var ping_peak := 0.0
+	for v in ping:
+		ping_peak = maxf(ping_peak, absf(v.x))
+	var placed := edge.mpa_player == null
+	var boat := Node3D.new()
+	for anchor_name in ["Bridgedeck", "Hull_Port", "Hull_Starboard"]:
+		var marker := Marker3D.new()
+		marker.name = anchor_name
+		boat.add_child(marker)
+	root.add_child(boat)
+	var spatial := SoundScape.new()
+	spatial.name = "SpatialScape"
+	root.add_child(spatial)
+	spatial.attach(boat)
+	spatial.set_areas(areas)
+	spatial.set_swell(per, sh, 0.0)
+	spatial.set_current(1.5, 90.0)
+	spatial.observe_position(-0.001, 0.5, 0.0)
+	spatial._place_player(spatial.swell_player, 0.0, 0.0)
+	spatial._place_player(spatial.current_player, 90.0, 0.0)
+	var players_3d := spatial.swell_player is AudioStreamPlayer3D and spatial.current_player is AudioStreamPlayer3D and spatial.mpa_player is AudioStreamPlayer3D
+	var parents_ok := spatial.swell_player.get_parent().name == "Bridgedeck" and spatial.current_player.get_parent().name == "Bridgedeck" and spatial.mpa_player.get_parent().name == "Bridgedeck"
+	var swell_at := is_equal_approx(spatial.swell_player.position.length(), SoundScape.SOURCE_DISTANCE_M)
+	var current_at := is_equal_approx(spatial.current_player.position.x, SoundScape.SOURCE_DISTANCE_M)
+	var mpa_off := spatial.mpa_player.position.length() > 1.0
+	var spatial_ok := not first and tone_peak > 0.05 and crossed and ping_peak > 0.05 and placed and players_3d and parents_ok and swell_at and current_at and mpa_off and spatial.player_count() == 6
+	print("pico2 mpa 3D: first sample is not a crossing ", not first, ", near tone ", "%.3f" % tone_peak, ", crossing ping ", "%.3f" % ping_peak, ", players on Bridgedeck ", parents_ok, ", swell offset ", spatial.swell_player.position, ", current offset ", spatial.current_player.position, ", boundary offset ", spatial.mpa_player.position, " ", "OK" if spatial_ok else "FAIL")
+	ok = ok and spatial_ok
+	spatial.queue_free()
+	boat.queue_free()
+
+	var mute_ss := SoundScape.new()
+	mute_ss.set_swell(per, sh, sd)
+	mute_ss.set_current(1.5, 90.0)
+	mute_ss.set_areas(areas)
+	mute_ss.observe_position(-0.001, 0.5, 0.0)
+	mute_ss.render_swell(int(0.2 * SoundScape.MIX_RATE), per * 0.25)
+	mute_ss.render_current(int(0.2 * SoundScape.MIX_RATE))
+	mute_ss.render_mpa(int(0.2 * SoundScape.MIX_RATE))
+	mute_ss.start_boundary_ping()
+	mute_ss.set_muted(true)
+	var fade_n := int(0.2 * SoundScape.MIX_RATE)
+	var muted_zero := true
+	var muted_layers := {
+		"swell": mute_ss.render_swell(int(0.3 * SoundScape.MIX_RATE), per * 0.25),
+		"current": mute_ss.render_current(int(0.3 * SoundScape.MIX_RATE)),
+		"mpa": mute_ss.render_mpa(int(0.3 * SoundScape.MIX_RATE)),
+	}
+	for k in muted_layers:
+		var buf: PackedVector2Array = muted_layers[k]
+		for i in range(fade_n, buf.size()):
+			if buf[i] != Vector2.ZERO:
+				muted_zero = false
+	print("pico2 new layers mute to exact 0 after ", SoundScape.MUTE_FADE_S, " s ", muted_zero, " ", "OK" if muted_zero else "FAIL")
+	ok = ok and muted_zero
+	ss.free()
+	again.free()
+	era.free()
+	cur_ss.free()
+	cur_miss.free()
+	edge.free()
+	mute_ss.free()
+
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	var m: Node = packed.instantiate()
+	root.add_child(m)
+	m.call("_process", 1.0 / 60.0)
+	var sound: SoundScape = m.get("sound") as SoundScape
+	var store: WeatherStore = m.get("store") as WeatherStore
+	var opened := str(store.path)
+	var scene_per := store.at(0.0, 0.0, "swell_wave_period")
+	var scene_h := store.at(0.0, 0.0, "swell_wave_height")
+	var scene_cur := store.at(0.0, 0.0, "ocean_current_velocity")
+	var launch_ok := opened.ends_with("weather-analysis-2026-12-03.json")
+	launch_ok = launch_ok and is_equal_approx(sound._swell_target, SoundScape.swell_gain(scene_per, scene_h)) and sound._swell_target > 0.0
+	launch_ok = launch_ok and sound._current_target == 0.0 and is_nan(scene_cur) and sound.boundary_count() == 0
+	launch_ok = launch_ok and sound.swell_player is AudioStreamPlayer3D and sound.swell_player.get_parent().name == "Bridgedeck"
+	launch_ok = launch_ok and is_equal_approx(sound.swell_player.position.length(), SoundScape.SOURCE_DISTANCE_M)
+	launch_ok = launch_ok and sound.current_player.position == Vector3.ZERO and sound.mpa_player.position == Vector3.ZERO
+	var mpa_silent := true
+	for v in sound.render_mpa(64):
+		if v != Vector2.ZERO:
+			mpa_silent = false
+	launch_ok = launch_ok and mpa_silent and sound.player_count() <= SoundScape.MAX_PLAYERS
+	print("pico2 launch file ", opened.get_file(), " swell target ", sound._swell_target, " (3D ", sound.swell_player.position, "), current target ", sound._current_target, ", mpa areas ", sound.boundary_count(), " ", "OK" if launch_ok else "FAIL")
+	ok = ok and launch_ok
+	m.queue_free()
+	return ok

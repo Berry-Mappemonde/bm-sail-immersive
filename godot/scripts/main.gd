@@ -280,11 +280,13 @@ func _xr_stick_y() -> float:
 
 # ---------------------------------------------------------------- audio --
 func _build_audio() -> void:
-	# PICO-26: three generated layers (wind, water, creaks), see sound_scape.gd and docs/AUDIO.md.
+	# PICO-26 layers plus swell, current and MPA boundaries (sound_scape.gd, docs/AUDIO.md).
 	sound = SoundScape.new()
 	sound.name = "SoundScape"
 	add_child(sound)
 	sound.attach(boat)
+	# No catalogue in this tree: the boundary layer stays silent (n/a).
+	sound.load_boundaries("res://data/mpa-boundaries.json")
 
 func _toggle_mute() -> void:
 	sound.toggle_muted()
@@ -732,7 +734,7 @@ func _process(dt: float) -> void:
 		_push_sun()
 		if sail_wake != null:
 			sail_wake.apply(NAN, true, NAN, {"absent": true}, NAN)
-		sound.update(NAN, NAN, NAN, {"absent": true}, NAN)
+		sound.update(NAN, NAN, NAN, {"absent": true}, NAN, scene_t)
 		_update_hud(NAN, NAN, NAN, NAN, NAN, NAN, NAN)
 		return
 	var hour := sim_s / 3600.0
@@ -844,7 +846,13 @@ func _process(dt: float) -> void:
 		var boom_now := helm.boom_deg(_trim_target) if is_finite(twa) else NAN
 		sail_wake.apply(boom_now, twa < 0.0, _boat_speed_kn, sea, _heel_deg)
 
-	sound.update(tws, _boat_speed_kn, hs, sea, ph)
+	var swell_h := store.at(progress_nm, hour, "swell_wave_height")
+	var swell_p := store.at(progress_nm, hour, "swell_wave_period")
+	var swell_d := store.at(progress_nm, hour, "swell_wave_direction")
+	var current_kn := store.at(progress_nm, hour, "ocean_current_velocity")
+	var current_to := store.at(progress_nm, hour, "ocean_current_direction")
+	var here := SkySun.track_lat_lon(leg.get("points", []), progress_nm)
+	sound.update(tws, _boat_speed_kn, hs, sea, ph, scene_t, swell_p, swell_h, swell_d, current_kn, current_to, here.x, here.y, _heading)
 	_update_hud(tws, wdir, gust, hs, wvdir, wvper, twa)
 
 ## Active baked sample: voyage seconds and the leg position at progress_nm.
