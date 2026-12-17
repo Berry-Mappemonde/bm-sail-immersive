@@ -53,6 +53,7 @@ func _finish() -> void:
 	_ok = _pico2_sonify() and _ok
 	_ok = _pico2_mpa_provenance() and _ok
 	_ok = _pico2_cues() and _ok
+	_ok = _pico2_silent_fast_path() and _ok
 	_ok = _pico43_catalogue() and _ok
 	_ok = _pico43_hidden_while_sailing() and _ok
 	_ok = _pico43_out_of_coverage() and _ok
@@ -3927,3 +3928,33 @@ func _pico2_cues() -> bool:
 	print("pico2 cue scene: HUD writes the swell cue ", aux_on.contains(swell_key), ", still when muted ", aux_muted.contains(swell_key), "; Settings -> Sound legend opens ", at_legend, ", Back highlighted ", on_back, ", Back returns to Settings ", back_to_settings, " ", "OK" if scene_ok and legend_ok else "FAIL")
 	ok = ok and scene_ok and legend_ok
 	return ok
+
+## Review fix on PR #31: a silent new layer writes exact zeros through the
+## fast path, the mute master still fades, and a layer that gets a target
+## afterwards slews in as before (no click: the first sample is under 0.001).
+func _pico2_silent_fast_path() -> bool:
+	var ss := SoundScape.new()
+	var n := int(0.2 * SoundScape.MIX_RATE)
+	var zero := true
+	for buf in [ss.render_swell(n, 0.0), ss.render_current(n), ss.render_mpa(n)]:
+		if (buf as PackedVector2Array).size() != n:
+			zero = false
+		for v in buf:
+			if v != Vector2.ZERO:
+				zero = false
+	ss.set_muted(true)
+	ss.render_swell(n, 0.0)
+	ss.render_current(n)
+	ss.render_mpa(n)
+	var faded := ss._master[SoundScape.Layer.SWELL] == 0.0 and ss._master[SoundScape.Layer.CURRENT] == 0.0 and ss._master[SoundScape.Layer.MPA] == 0.0
+	ss.set_muted(false)
+	ss.set_current(1.5, 90.0)
+	var cur := ss.render_current(int(0.3 * SoundScape.MIX_RATE))
+	var first_zero := absf(cur[0].x) < 0.001
+	var peak := 0.0
+	for i in range(cur.size() - 200, cur.size()):
+		peak = maxf(peak, absf(cur[i].x))
+	ss.free()
+	var good := zero and faded and first_zero and peak > 0.05
+	print("pico2 silent fast path: zero buffers of the right size ", zero, ", mute master still fades to 0 ", faded, ", current slews in after (first sample under 0.001 ", first_zero, ", peak ", "%.3f" % peak, ") ", "OK" if good else "FAIL")
+	return good

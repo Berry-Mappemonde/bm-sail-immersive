@@ -29,7 +29,7 @@ Every number in `sound_scape.gd` (gains, cut-offs, the 0.15 per metre Hs brightn
 
 | Item | Limit | Value |
 |---|---|---|
-| Players | 6 | 6 (one 2D, five 3D). PICO-26 used 3; swell, current and the MPA boundary each add one 3D player |
+| Players | 6 | 6 (one 2D, five 3D). PICO-26 used 3; swell, current and the MPA boundary each add one 3D player . **The raise from 3 to 6 is Clément's decision**, pending his headset test of the six tracks; it is not changed here |
 | Mix rate | 22 050 Hz | 22 050 Hz |
 | Generator buffer | 0.25 s | 0.2 s |
 | Gain change | no click | linear slew over 0.1 s to the exact target |
@@ -47,3 +47,5 @@ See `docs/CONTROLS.md` (PICO-26 mute): key M, gamepad Back / View, right-hand `s
 `_pico2_helm_under_10s` checks that, from launch in free sail, holding the helm makes it manual in under 10 s of scene time and under 10 s of wall time. `_pico2_sonify` checks the swell rhythm against `weather-analysis-2026-12-03.json`, silence for the null swell in `weather-reanalysis-2026-07-14.json`, silence for the missing current, and the boundary tone and crossing ping on a GeoJSON ring that exists only inside that test. Headset audibility of the new layers is **[EMU]**.
 
 `_pico2_mpa_provenance` checks that the boundary layer fails closed: a catalogue without `source_url`, `publisher`, `licence` or `retrieved_at` (missing, blank, not a string, an `http://` URL or no ISO date) loads no polygon, plays no tone or ping and logs the refusal; `set_areas` without a cited source is empty; a catalogue with the four keys loads. The fixture source is `example.org`, used only inside the test.
+
+A new layer whose target and gain are both 0 (and, for the boundary, with no ping playing) pushes a zero buffer without the per-sample GDScript loop (`SoundScape._silent`); the mute master still moves. Self-test `_pico2_silent_fast_path`. The frame-time cost of the six players on PICO is **[EMU]**: not measured here. The 90 Hz swell carrier is unchanged; whether it is audible on the headset speakers is **[EMU]**.

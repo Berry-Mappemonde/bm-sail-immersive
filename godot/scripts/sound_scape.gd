@@ -862,10 +862,22 @@ func render_creak(n: int) -> PackedVector2Array:
 	_master[Layer.CREAK] = m
 	return out
 
+## Review fix on PR #31: a new layer whose target and gain are both 0 (and,
+## for the boundary, with no ping playing) writes a zero buffer without the
+## per-sample loop. The output is the same exact 0 the loop would write; the
+## mute master still moves, so a later un-mute fades in as before.
+func _silent(n: int, layer: int) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	out.resize(n)
+	_master[layer] = move_toward(_master[layer], 0.0 if muted else 1.0, float(n) / (MUTE_FADE_S * MIX_RATE))
+	return out
+
 ## Audible swell: the carrier is a design tone, the hump repeats once per
 ## baked period. t0 is the scene time of sample 0. An unusable period writes
 ## exact zeros (the gain target is already 0).
 func render_swell(n: int, t0: float = 0.0) -> PackedVector2Array:
+	if _swell_target == 0.0 and _swell_g == 0.0:
+		return _silent(n, Layer.SWELL)
 	var out := PackedVector2Array()
 	out.resize(n)
 	var step := 1.0 / (GAIN_SLEW_S * MIX_RATE)
@@ -888,6 +900,8 @@ func render_swell(n: int, t0: float = 0.0) -> PackedVector2Array:
 ## Steady tone while a finite positive current is set. The 3D offset is the
 ## player's position, not this buffer.
 func render_current(n: int) -> PackedVector2Array:
+	if _current_target == 0.0 and _current_g == 0.0:
+		return _silent(n, Layer.CURRENT)
 	var out := PackedVector2Array()
 	out.resize(n)
 	var step := 1.0 / (GAIN_SLEW_S * MIX_RATE)
@@ -907,6 +921,8 @@ func render_current(n: int) -> PackedVector2Array:
 ## Boundary tone plus a one-shot ping. Far from every ring, and with no ping
 ## playing, the buffer is silent.
 func render_mpa(n: int) -> PackedVector2Array:
+	if _mpa_target == 0.0 and _mpa_g == 0.0 and _mpa_voice.is_empty():
+		return _silent(n, Layer.MPA)
 	var out := PackedVector2Array()
 	out.resize(n)
 	var step := 1.0 / (GAIN_SLEW_S * MIX_RATE)
