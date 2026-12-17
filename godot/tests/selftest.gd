@@ -51,6 +51,7 @@ func _finish() -> void:
 	_ok = _pico26_scene() and _ok
 	_ok = _pico26_strings_and_strip() and _ok
 	_ok = _pico2_sonify() and _ok
+	_ok = _pico2_mpa_provenance() and _ok
 	_ok = _pico43_catalogue() and _ok
 	_ok = _pico43_hidden_while_sailing() and _ok
 	_ok = _pico43_out_of_coverage() and _ok
@@ -3503,6 +3504,16 @@ func _pico2_helm_under_10s() -> bool:
 	m.queue_free()
 	return good
 
+## Provenance used only inside the self-test (example.org is reserved for
+## examples). No real protected-area polygon or publisher is implied.
+const PICO2_TEST_SOURCE := {
+	"source_url": "https://example.org/selftest-only",
+	"publisher": "Self-test fixture",
+	"licence": "test only",
+	"retrieved_at": "2026-12-17",
+}
+const PICO2_TEST_RING := '"features":[{"type":"Feature","properties":{"site_id":"test-square","site_name":"Test square"},"geometry":{"type":"Polygon","coordinates":[[[0.0,0.0],[1.0,0.0],[1.0,1.0],[0.0,1.0],[0.0,0.0]]]}}]'
+
 ## Swell period from the baked analysis file is a 3D pulse. A file with a null
 ## swell stays silent. Ocean current is absent on the shipped bakes, so that
 ## layer is silent there and audible only when a finite velocity is supplied.
@@ -3599,7 +3610,7 @@ func _pico2_sonify() -> bool:
 	ok = ok and geom_ok
 
 	var edge := SoundScape.new()
-	edge.set_areas(areas)
+	edge.set_areas(areas, PICO2_TEST_SOURCE)
 	var first := edge.observe_position(-0.001, 0.5, 0.0)
 	var tone := edge.render_mpa(int(0.3 * SoundScape.MIX_RATE))
 	var tone_peak := 0.0
@@ -3621,7 +3632,7 @@ func _pico2_sonify() -> bool:
 	spatial.name = "SpatialScape"
 	root.add_child(spatial)
 	spatial.attach(boat)
-	spatial.set_areas(areas)
+	spatial.set_areas(areas, PICO2_TEST_SOURCE)
 	spatial.set_swell(per, sh, 0.0)
 	spatial.set_current(1.5, 90.0)
 	spatial.observe_position(-0.001, 0.5, 0.0)
@@ -3641,7 +3652,7 @@ func _pico2_sonify() -> bool:
 	var mute_ss := SoundScape.new()
 	mute_ss.set_swell(per, sh, sd)
 	mute_ss.set_current(1.5, 90.0)
-	mute_ss.set_areas(areas)
+	mute_ss.set_areas(areas, PICO2_TEST_SOURCE)
 	mute_ss.observe_position(-0.001, 0.5, 0.0)
 	mute_ss.render_swell(int(0.2 * SoundScape.MIX_RATE), per * 0.25)
 	mute_ss.render_current(int(0.2 * SoundScape.MIX_RATE))
@@ -3694,4 +3705,86 @@ func _pico2_sonify() -> bool:
 	print("pico2 launch file ", opened.get_file(), " swell target ", sound._swell_target, " (3D ", sound.swell_player.position, "), current target ", sound._current_target, ", mpa areas ", sound.boundary_count(), " ", "OK" if launch_ok else "FAIL")
 	ok = ok and launch_ok
 	m.queue_free()
+	return ok
+
+## Review fix on PR #31: the MPA layer fails closed. A catalogue without
+## source_url, publisher, licence and retrieved_at (or with a non-https URL or
+## no ISO date) loads nothing, stays silent and says why. set_areas without a
+## cited source is empty too. A catalogue with all four keys loads.
+func _pico2_mpa_provenance() -> bool:
+	var ok := true
+	var src_json := JSON.stringify(PICO2_TEST_SOURCE)
+	var full := src_json.substr(0, src_json.length() - 1) + "," + PICO2_TEST_RING + "}"
+	var bare := "{\"type\":\"FeatureCollection\"," + PICO2_TEST_RING + "}"
+	var good_cat := SoundScape.catalogue_from_text(full)
+	var bare_cat := SoundScape.catalogue_from_text(bare)
+	var accepted := bool(good_cat["ok"]) and (good_cat["areas"] as Array).size() == 1 and str((good_cat["source"] as Dictionary).get("publisher", "")) == "Self-test fixture"
+	var bare_refused := not bool(bare_cat["ok"]) and (bare_cat["areas"] as Array).is_empty() and str(bare_cat["reason"]) == "missing source_url, publisher, licence, retrieved_at"
+	# One key missing or empty at a time: refused, and the reason names that key.
+	var each_refused := true
+	for k in SoundScape.MPA_REQUIRED_KEYS:
+		for blank in [true, false]:
+			var d: Dictionary = (JSON.parse_string(full) as Dictionary)
+			if blank:
+				d[k] = "  "
+			else:
+				d.erase(k)
+			var c := SoundScape.catalogue_from_text(JSON.stringify(d))
+			if bool(c["ok"]) or not (c["areas"] as Array).is_empty() or str(c["reason"]) != "missing " + k:
+				each_refused = false
+	var d_http: Dictionary = JSON.parse_string(full)
+	d_http["source_url"] = "http://example.org/selftest-only"
+	var d_date: Dictionary = JSON.parse_string(full)
+	d_date["retrieved_at"] = "last week"
+	var d_num: Dictionary = JSON.parse_string(full)
+	d_num["licence"] = 4
+	var http_refused := not bool(SoundScape.catalogue_from_text(JSON.stringify(d_http))["ok"])
+	var date_refused := not bool(SoundScape.catalogue_from_text(JSON.stringify(d_date))["ok"])
+	var num_refused := not bool(SoundScape.catalogue_from_text(JSON.stringify(d_num))["ok"])
+	var junk_refused := not bool(SoundScape.catalogue_from_text("[1, 2]")["ok"]) and not bool(SoundScape.catalogue_from_text("")["ok"])
+	var parse_ok := accepted and bare_refused and each_refused and http_refused and date_refused and num_refused and junk_refused
+	print("pico2 mpa provenance: full catalogue loads ", accepted, ", no source refused ", bare_refused, ", each key missing or blank refused ", each_refused, ", http URL refused ", http_refused, ", no ISO date refused ", date_refused, ", non-string licence refused ", num_refused, ", not an object refused ", junk_refused, " ", "OK" if parse_ok else "FAIL")
+	ok = ok and parse_ok
+
+	# Runtime: the same ring, near its edge. Without a source: no tone, no ping.
+	var areas := SoundScape.areas_from_text(bare)
+	var no_src := SoundScape.new()
+	no_src.set_areas(areas)
+	no_src.observe_position(-0.001, 0.5, 0.0)
+	var crossed := no_src.observe_position(0.2, 0.2, 0.0)
+	var silent := true
+	for v in no_src.render_mpa(int(0.3 * SoundScape.MIX_RATE)):
+		if v != Vector2.ZERO:
+			silent = false
+	var set_ok := no_src.boundary_count() == 0 and not crossed and silent and no_src.boundary_source().is_empty()
+	no_src.free()
+
+	# load_boundaries on a file without a source: refused, 0 areas, message names the file.
+	var bad_path := "user://mpa-boundaries-no-source.json"
+	var good_path := "user://mpa-boundaries-with-source.json"
+	var f := FileAccess.open(bad_path, FileAccess.WRITE)
+	f.store_string(bare)
+	f.close()
+	f = FileAccess.open(good_path, FileAccess.WRITE)
+	f.store_string(full)
+	f.close()
+	var loader := SoundScape.new()
+	var n_bad := loader.load_boundaries(bad_path)
+	var msg := loader.mpa_refusal
+	loader.observe_position(-0.001, 0.5, 0.0)
+	var bad_silent := true
+	for v in loader.render_mpa(int(0.3 * SoundScape.MIX_RATE)):
+		if v != Vector2.ZERO:
+			bad_silent = false
+	var refused_ok := n_bad == 0 and loader.boundary_count() == 0 and bad_silent and msg.begins_with("bmsail: MPA boundaries refused (mpa-boundaries-no-source.json: missing source_url, publisher, licence, retrieved_at)") and msg.contains("(n/a)")
+	var n_good := loader.load_boundaries(good_path)
+	var good_ok := n_good == 1 and loader.mpa_refusal == "" and str(loader.boundary_source().get("licence", "")) == "test only"
+	var n_missing := loader.load_boundaries("user://mpa-boundaries-absent.json")
+	var missing_ok := n_missing == 0 and loader.mpa_refusal == ""
+	loader.free()
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(bad_path))
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(good_path))
+	var run_ok := set_ok and refused_ok and good_ok and missing_ok
+	print("pico2 mpa fail closed: set_areas without a source plays nothing ", set_ok, ", file without a source refused and silent ", refused_ok, " [", msg, "], file with a source loads ", good_ok, ", absent file silent with no refusal ", missing_ok, " ", "OK" if run_ok else "FAIL")
+	ok = ok and run_ok
 	return ok

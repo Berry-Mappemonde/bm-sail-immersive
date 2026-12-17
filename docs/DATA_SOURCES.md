@@ -120,3 +120,16 @@ The baker therefore does not fold currents into the ERA5 climatology median, and
 ## Run log
 
 A bake, a replay, or `--offline-report` writes `tools/bake-logs/bake-log-<UTC>.txt` (or `--log PATH`): the command, duration, `api_calls`, and hashes. The log committed with PICO-30 is the offline report (`live_open_meteo_calls 0`). The tester copies it to `evidence/PICO-30/`.
+
+## Protected-area boundaries (PICO-2 sound layer)
+
+No protected-area polygon file is shipped. `godot/scripts/sound_scape.gd` would read `res://data/mpa-boundaries.json`, and it **fails closed**: the file must carry these four top-level keys as non-empty strings, or nothing is loaded and the boundary sound stays silent (`n/a`). The refusal is logged as `bmsail: MPA boundaries refused (<file>: <reason>)`.
+
+| Key | Required content |
+|---|---|
+| `source_url` | `https://` URL of the official publisher's page or service for the polygons |
+| `publisher` | the official body that publishes the boundaries |
+| `licence` | the licence of the polygons, as the publisher states it |
+| `retrieved_at` | ISO-8601 date of the download (`YYYY-MM-DD…`) |
+
+The pull request that adds such a file must also add a row here naming the publisher, the URL, the licence and the date, and a `THIRD_PARTY_LICENSES` entry when the licence asks for one. `tools/data_guard.py` also applies to `godot/data/**/*.json` (the `source`, `licence`, `retrieved_at`, `mode` and `coverage` keys and a `data/` source copy). The boundary is drawn and heard as an approximate boundary, never as an official limit.

@@ -83,6 +83,14 @@ const MPA_PING_S := 0.2
 const M_PER_DEG_LAT := 110540.0
 const M_PER_DEG_LON_AT_EQUATOR := 111320.0
 
+# MPA catalogue provenance (review fix on PR #31). A boundary sound must never
+# stand in for an official limit without a cited source, so the catalogue file
+# must carry all four keys at the top level, as non-empty strings. A file without
+# them is refused as a whole: no polygon is loaded and the layer stays silent
+# (n/a). source_url must be an https:// URL of the official publisher;
+# retrieved_at must start with an ISO-8601 date (YYYY-MM-DD).
+const MPA_REQUIRED_KEYS: PackedStringArray = ["source_url", "publisher", "licence", "retrieved_at"]
+
 # Level changes slew linearly (no click), and reach the target exactly.
 const GAIN_SLEW_S := 0.1             # s for a full-scale change of a layer gain
 const MUTE_FADE_S := 0.15            # s to go from full to 0, under the 0.2 s limit
@@ -137,6 +145,10 @@ var _mpa_voice: Dictionary = {}
 var _mpa_known := false
 var _mpa_inside := false
 var _areas: Array = []
+var _mpa_source: Dictionary = {}
+## Last refusal of a catalogue file ("" when nothing was refused). Also pushed
+## as a warning, so it shows in the log of a desktop or headset run.
+var mpa_refusal := ""
 
 # ------------------------------------------------------------- pure maths --
 
@@ -380,13 +392,18 @@ static func _nearest_on_ring(lon: float, lat: float, ring: PackedVector2Array) -
 ## GeoJSON FeatureCollection. Coordinates are [lon, lat], the order used by
 ## the AMP polygon reader in Berry-Mappemonde/Blue-Intelligence. A broken
 ## feature is skipped. Nothing is filled in when a name or an id is absent.
+## Geometry only: this does not check the provenance. load_boundaries goes
+## through catalogue_from_text, which refuses a file without a cited source.
 static func areas_from_text(text: String) -> Array:
-	var out: Array = []
 	if text.strip_edges().is_empty():
-		return out
+		return []
 	var parsed = JSON.parse_string(text)
 	if typeof(parsed) != TYPE_DICTIONARY:
-		return out
+		return []
+	return areas_from_doc(parsed)
+
+static func areas_from_doc(parsed: Dictionary) -> Array:
+	var out: Array = []
 	var features = parsed.get("features", [])
 	if typeof(features) != TYPE_ARRAY:
 		return out
@@ -414,6 +431,50 @@ static func areas_from_text(text: String) -> Array:
 			continue
 		out.append({"id": id, "name": area_name, "polygons": polygons})
 	return out
+
+## The provenance of a catalogue: {"ok", "reason", "source"}. ok is true only
+## when every MPA_REQUIRED_KEYS entry is a non-empty string, source_url starts
+## with https:// and retrieved_at starts with a YYYY-MM-DD date. reason names
+## what is missing, for the refusal message.
+static func catalogue_source(doc) -> Dictionary:
+	if typeof(doc) != TYPE_DICTIONARY:
+		return {"ok": false, "reason": "not a JSON object", "source": {}}
+	var missing: PackedStringArray = []
+	var src := {}
+	for k in MPA_REQUIRED_KEYS:
+		var v = doc.get(k, null)
+		if typeof(v) != TYPE_STRING or str(v).strip_edges().is_empty():
+			missing.append(k)
+		else:
+			src[k] = str(v).strip_edges()
+	if not missing.is_empty():
+		return {"ok": false, "reason": "missing " + ", ".join(missing), "source": {}}
+	if not str(src["source_url"]).to_lower().begins_with("https://"):
+		return {"ok": false, "reason": "source_url is not an https:// URL", "source": {}}
+	var re := RegEx.new()
+	re.compile("^[0-9]{4}-[0-9]{2}-[0-9]{2}")
+	if re.search(str(src["retrieved_at"])) == null:
+		return {"ok": false, "reason": "retrieved_at is not an ISO-8601 date", "source": {}}
+	return {"ok": true, "reason": "", "source": src}
+
+## A source dictionary is usable when it passes catalogue_source.
+static func source_ok(src: Dictionary) -> bool:
+	return bool(catalogue_source(src)["ok"])
+
+## Fail closed: {"ok", "reason", "areas", "source"}. A file that is not a
+## JSON object, or that lacks a cited source, gives ok false and no areas.
+static func catalogue_from_text(text: String) -> Dictionary:
+	if text.strip_edges().is_empty():
+		return {"ok": false, "reason": "empty file", "areas": [], "source": {}}
+	var parsed = JSON.parse_string(text)
+	var prov := catalogue_source(parsed)
+	if not bool(prov["ok"]):
+		return {"ok": false, "reason": str(prov["reason"]), "areas": [], "source": {}}
+	return {"ok": true, "reason": "", "areas": areas_from_doc(parsed), "source": prov["source"]}
+
+## The log line of a refused catalogue.
+static func refusal_line(file_name: String, reason: String) -> String:
+	return "bmsail: MPA boundaries refused (%s: %s). Boundary sound off (n/a). A catalogue needs source_url, publisher, licence and retrieved_at." % [file_name, reason]
 
 static func _polygons_of(geom: Dictionary) -> Array:
 	var kind := str(geom.get("type", ""))
@@ -569,8 +630,15 @@ func set_current(velocity_kn: float, towards_deg: float) -> void:
 	_current_hz = current_hz(velocity_kn)
 	_current_towards = towards_deg if is_finite(towards_deg) else NAN
 
-func set_areas(areas: Array) -> void:
-	_areas = areas
+## Areas play only with a cited source (catalogue_source). Without one the
+## catalogue is empty: fail closed, silent.
+func set_areas(areas: Array, source: Dictionary = {}) -> void:
+	if source_ok(source):
+		_areas = areas
+		_mpa_source = source.duplicate()
+	else:
+		_areas = []
+		_mpa_source = {}
 	_mpa_known = false
 	_mpa_target = 0.0
 	_mpa_bearing = NAN
@@ -579,14 +647,25 @@ func boundary_count() -> int:
 	return _areas.size()
 
 ## Reads a GeoJSON catalogue. A missing file is an empty catalogue (silent),
-## not a default park.
+## not a default park. A file without source_url, publisher, licence and
+## retrieved_at is refused as a whole (fail closed): nothing loads, the layer
+## stays silent, and mpa_refusal says why.
 func load_boundaries(path: String) -> int:
+	mpa_refusal = ""
 	if not FileAccess.file_exists(path):
 		set_areas([])
 		return 0
-	var text := FileAccess.get_file_as_string(path)
-	set_areas(areas_from_text(text))
+	var cat := catalogue_from_text(FileAccess.get_file_as_string(path))
+	if not bool(cat["ok"]):
+		set_areas([])
+		mpa_refusal = refusal_line(path.get_file(), str(cat["reason"]))
+		push_warning(mpa_refusal)
+		return 0
+	set_areas(cat["areas"], cat["source"])
 	return _areas.size()
+
+func boundary_source() -> Dictionary:
+	return _mpa_source.duplicate()
 
 ## True when this sample crosses a boundary. The first finite sample only
 ## records which side the boat is on: spawning inside is not a crossing.
