@@ -600,8 +600,11 @@ func _menu_activate() -> void:
 			_restart_run()
 		XrMenu.R_RESUME, XrMenu.R_CLOSE:
 			_close_menu()
+		XrMenu.R_LEGEND:
+			menu.set_level(XrMenu.LEVEL_LEGEND, _menu_ctx())
 		XrMenu.R_BACK:
-			menu.set_level(XrMenu.LEVEL_MAIN, _menu_ctx())
+			# The sound legend goes back to Settings; the other levels to the main menu.
+			menu.set_level(XrMenu.LEVEL_SETTINGS if menu.level == XrMenu.LEVEL_LEGEND else XrMenu.LEVEL_MAIN, _menu_ctx())
 		XrMenu.R_LANG:
 			_toggle_lang()
 		XrMenu.R_SOUND:
@@ -870,10 +873,19 @@ func _update_hud(tws: float, wdir: float, gust: float, hs: float, wvdir: float, 
 		t = store.label(lang)
 	var dep_shown := selected_date if selected_date != "" else store.departure_date()
 	var extra: PackedStringArray = []
-	extra.append(BoatPhysics.hud_motion_line(lang, _heel_deg, _leeway_deg))
+	# While a boundary cue is written (three lines), the estimated heel/leeway line,
+	# the run-limit line and the key/menu hint lines give way to it, so the HUD
+	# stays inside the view in a regatta too.
+	var mpa_cue := sound != null and sound.mpa_cue_active()
+	if not mpa_cue:
+		extra.append(BoatPhysics.hud_motion_line(lang, _heel_deg, _leeway_deg))
 	extra.append(helm.helm_line(lang) + "  ·  " + HelmInput.trim_line(lang, helm.trim_state(_trim_target)))
 	if sound != null and sound.is_muted():
 		extra.append(UiStrings.s("sound_off", lang))
+	# PICO-2 review fix: what the swell, current and boundary sounds say, written
+	# on the HUD whether the sound is on or muted (sound_scape.gd cue_lines).
+	if sound != null:
+		extra.append_array(sound.cue_lines_now(lang))
 	if route.at_port and not route.panel_visible():
 		extra.append(UiStrings.s("hud_at_port", lang))
 	# PICO-45 run lines: ghost gaps (+ = ahead of you), legend and run limit.
@@ -890,8 +902,9 @@ func _update_hud(tws: float, wdir: float, gust: float, hs: float, wvdir: float, 
 			if i == 0:
 				gl += "  ·  " + UiStrings.s("run_gap_legend", lang)
 			extra.append(gl)
-		extra.append(limit_line)
-	elif in_run:
+		if not mpa_cue:
+			extra.append(limit_line)
+	elif in_run and not mpa_cue:
 		extra.append(limit_line)
 	_update_beacons()
 	var sun_na := sky_sun != null and sky_sun.is_na
@@ -899,7 +912,8 @@ func _update_hud(tws: float, wdir: float, gust: float, hs: float, wvdir: float, 
 		"mode_label": t, "date": dep_shown, "sim_s": sim_s,
 		"tws": tws, "gust": gust, "wdir": wdir, "hs": hs, "wvper": wvper, "wvdir": wvdir,
 		"speed_kn": _boat_speed_kn, "progress_nm": progress_nm, "leg_nm": float(leg["length_nm"]),
-		"sun_na": sun_na, "extra": extra, "hints": run.state == ScenarioRun.ST_IDLE,
+		"sun_na": sun_na, "extra": extra,
+		"hints": run.state == ScenarioRun.ST_IDLE and not mpa_cue, "menu_hint": not mpa_cue,
 	})
 	banner.text = str(shown["mode"])
 	banner.modulate = BANNER_CLIMO_COLOR if (not no_data and store.mode() == "climatology") else Color(0.7, 1.0, 0.8)

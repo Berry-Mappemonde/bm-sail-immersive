@@ -163,3 +163,25 @@ Rows (EN/FR, `ui_strings.gd` keys `menu_*`): Free sail, Regatta, Staged legs (li
 | `LONG_PRESS_S` | 0.6 s | ASSUMED A6 comfort value |
 | `STICK_STEP` / `STICK_REARM` | 0.6 / 0.3 | ASSUMED A7, above the 0.2 deadzone |
 | `MAX_LINES` | 12 | Panel line limit of `docs/GAME-DESIGN.md` section 6; checked by `_pico45_menu_panel_in_view` |
+
+## PICO-2 sound legend and on-screen cues
+
+**Legend.** Menu (Tab, or hold the left Menu button) → Settings → **Sound legend** / **Légende des sons**. Back returns to Settings. The lines are information only (not choosable).
+
+| Sound | EN | FR |
+|---|---|---|
+| Wind | Wind: hiss, louder in stronger wind | Vent : souffle, plus fort quand le vent forcit |
+| Water | Water: rush on the hulls, louder with speed | Eau : bruit sur les coques, plus fort avec la vitesse |
+| Creaks | Creak: one per wave, from a hull | Craquement : un par vague, depuis une coque |
+| Swell (90 Hz pulse) | Low pulse: one beat per swell period | Pulsation grave : un battement par période de houle |
+| Current | Steady tone: ocean current, from its direction | Son continu : courant, depuis sa direction |
+| MPA boundary (520 Hz tone, 880 Hz ping) | High tone, ping: protected area near, crossed | Son aigu, bip : aire protégée proche, franchie |
+| — | Also written on the HUD: swell, current, protected area | Aussi écrit sur le HUD : houle, courant, aire protégée |
+
+**On-screen cues.** The secondary HUD block writes what the new sounds say, whether the sound is on or muted (M), so a player who cannot hear them gets the same information:
+
+- swell: `Swell pulse: every 11.8 s, 0.82 m, from 255°` / `Houle (pulsation) : toutes les 11.8 s, 0.82 m, de 255°` (baked swell period, height, direction; only when the swell layer has a target);
+- current: `Current tone: 1.5 kn towards 90°` / `Courant (son) : 1.5 kn vers 90°` (only with a baked current; the shipped bakes have none);
+- protected area, while the boundary tone or the crossing ping sounds: `Protected area near: <name>` or `In protected area: <name>` / `Aire protégée proche : <nom>` or `Dans l'aire protégée : <nom>` (n/a when the catalogue has no name; cut at 30 characters), then `Approximate boundary, not an official limit` / `Limite approximative, pas une limite officielle`, then `Source: <publisher>, <date>`. While these three lines are shown, the heel/leeway line, the key and menu hint lines and the run-limit line are hidden so the block stays in view. No catalogue ships, so this never shows today; a catalogue without a cited source is refused (`docs/DATA_SOURCES.md`).
+
+Self-test: `_pico2_cues`. Desktop captures with a test-only catalogue (not committed) were checked at 1920×1080, free sail and regatta, EN and FR. Headset view is [EMU].

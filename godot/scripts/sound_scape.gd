@@ -91,6 +91,13 @@ const M_PER_DEG_LON_AT_EQUATOR := 111320.0
 # retrieved_at must start with an ISO-8601 date (YYYY-MM-DD).
 const MPA_REQUIRED_KEYS: PackedStringArray = ["source_url", "publisher", "licence", "retrieved_at"]
 
+# On-screen equivalent of the new cues (review fix on PR #31): the HUD writes
+# what the swell, current and boundary sounds say, muted or not, so a player who
+# cannot hear them (or pressed M) still gets the information. Long names are cut
+# to these lengths so the line stays inside the view.
+const CUE_NAME_MAX := 30
+const CUE_PUBLISHER_MAX := 30
+
 # Level changes slew linearly (no click), and reach the target exactly.
 const GAIN_SLEW_S := 0.1             # s for a full-scale change of a layer gain
 const MUTE_FADE_S := 0.15            # s to go from full to 0, under the 0.2 s limit
@@ -127,6 +134,9 @@ var _swell_pb: AudioStreamGeneratorPlayback
 var _current_pb: AudioStreamGeneratorPlayback
 var _mpa_pb: AudioStreamGeneratorPlayback
 var _swell_period := NAN
+var _swell_height := NAN
+var _current_kn := NAN
+var _mpa_name := ""
 var _swell_target := 0.0
 var _swell_from := NAN
 var _swell_g := 0.0
@@ -623,10 +633,12 @@ func update(tws_kn: float, speed_kn: float, hs_m: float, sea: Dictionary, phase:
 func set_swell(period_s: float, height_m: float, from_deg: float) -> void:
 	_swell_period = period_s if (is_finite(period_s) and period_s > 0.0) else NAN
 	_swell_target = swell_gain(period_s, height_m)
+	_swell_height = height_m if (is_finite(height_m) and height_m >= 0.0) else NAN
 	_swell_from = from_deg if is_finite(from_deg) else NAN
 
 func set_current(velocity_kn: float, towards_deg: float) -> void:
 	_current_target = current_gain(velocity_kn)
+	_current_kn = velocity_kn if (is_finite(velocity_kn) and velocity_kn >= 0.0) else NAN
 	_current_hz = current_hz(velocity_kn)
 	_current_towards = towards_deg if is_finite(towards_deg) else NAN
 
@@ -675,9 +687,11 @@ func observe_position(lat_deg: float, lon_deg: float, heading_deg: float) -> boo
 		_mpa_known = false
 		_mpa_target = 0.0
 		_mpa_bearing = NAN
+		_mpa_name = ""
 		_place_player(mpa_player, NAN, heading_deg)
 		return false
 	var hit := nearest_boundary(lon_deg, lat_deg, _areas)
+	_mpa_name = str(hit["name"])
 	_mpa_target = mpa_gain(float(hit["dist_m"]))
 	_mpa_bearing = bearing_to_deg(lat_deg, lon_deg, float(hit["lat"]), float(hit["lon"]))
 	_place_player(mpa_player, _mpa_bearing, heading_deg)
@@ -689,6 +703,47 @@ func observe_position(lat_deg: float, lon_deg: float, heading_deg: float) -> boo
 	_mpa_known = true
 	_mpa_inside = inside
 	return ping
+
+## HUD lines for the cues that are sounding now (muted or not). Empty when no
+## swell, current or boundary cue is active.
+func cue_lines_now(lang: String) -> PackedStringArray:
+	var mpa_on := mpa_cue_active()
+	return cue_lines(lang, {
+		"swell_on": _swell_target > 0.0, "swell_period_s": _swell_period, "swell_height_m": _swell_height, "swell_from_deg": _swell_from,
+		"current_on": _current_target > 0.0, "current_kn": _current_kn, "current_towards_deg": _current_towards,
+		"mpa_on": mpa_on, "mpa_inside": _mpa_known and _mpa_inside, "mpa_name": _mpa_name,
+		"mpa_publisher": str(_mpa_source.get("publisher", "")), "mpa_retrieved_at": str(_mpa_source.get("retrieved_at", "")),
+	})
+
+## True while the boundary tone or the crossing ping is sounding (muted or not).
+func mpa_cue_active() -> bool:
+	return not _areas.is_empty() and (_mpa_target > 0.0 or not _mpa_voice.is_empty())
+
+## Pure: the cue lines for a state dictionary (keys as in cue_lines_now).
+## Swell: one line with the baked period, height and direction. Current: one
+## line with the baked speed and towards-bearing. Boundary: the area name (n/a
+## when the catalogue has none), "approximate boundary, not an official limit",
+## and the publisher and date of the catalogue.
+static func cue_lines(lang: String, d: Dictionary) -> PackedStringArray:
+	var out: PackedStringArray = []
+	if bool(d.get("swell_on", false)):
+		out.append(UiStrings.s("cue_swell", lang) % [HudPanel.fmt(float(d.get("swell_period_s", NAN))), HudPanel.fmt(float(d.get("swell_height_m", NAN)), 2), HudPanel.fmt(float(d.get("swell_from_deg", NAN)), 0)])
+	if bool(d.get("current_on", false)):
+		out.append(UiStrings.s("cue_current", lang) % [HudPanel.fmt(float(d.get("current_kn", NAN))), HudPanel.fmt(float(d.get("current_towards_deg", NAN)), 0)])
+	if bool(d.get("mpa_on", false)):
+		var nm := cue_cut(str(d.get("mpa_name", "")), CUE_NAME_MAX)
+		out.append(UiStrings.s("cue_mpa_inside" if bool(d.get("mpa_inside", false)) else "cue_mpa_near", lang) % (nm if nm != "" else "n/a"))
+		out.append(UiStrings.s("cue_mpa_note", lang))
+		var pub := cue_cut(str(d.get("mpa_publisher", "")), CUE_PUBLISHER_MAX)
+		var day := str(d.get("mpa_retrieved_at", "")).substr(0, 10)
+		out.append(UiStrings.s("cue_mpa_source", lang) % [pub if pub != "" else "n/a", day if day != "" else "n/a"])
+	return out
+
+static func cue_cut(text: String, n: int) -> String:
+	var t := text.strip_edges()
+	if t.length() <= n:
+		return t
+	return t.substr(0, n - 1).strip_edges() + "…"
 
 func start_boundary_ping() -> void:
 	var total := int(MPA_PING_S * MIX_RATE)

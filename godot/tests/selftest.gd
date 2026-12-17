@@ -52,6 +52,7 @@ func _finish() -> void:
 	_ok = _pico26_strings_and_strip() and _ok
 	_ok = _pico2_sonify() and _ok
 	_ok = _pico2_mpa_provenance() and _ok
+	_ok = _pico2_cues() and _ok
 	_ok = _pico43_catalogue() and _ok
 	_ok = _pico43_hidden_while_sailing() and _ok
 	_ok = _pico43_out_of_coverage() and _ok
@@ -2841,7 +2842,7 @@ func _pico45_menu_items_state() -> bool:
 		XrMenu.CTX_RESULTS: "free+,regatta+,staged+,port_info-,next_port+,settings+,credits+,restart+,close+",
 	}
 	var expect_set := {
-		XrMenu.CTX_RUN: "language+,sound+,autopilot+,speed-,date-,back+",
+		XrMenu.CTX_RUN: "language+,sound+,autopilot+,speed-,date-,legend+,back+",
 	}
 	for c in expect:
 		for lang in ["en", "fr"]:
@@ -2857,7 +2858,7 @@ func _pico45_menu_items_state() -> bool:
 			var sgot: PackedStringArray = []
 			for r in srows:
 				sgot.append(str(r["id"]) + ("+" if bool(r["enabled"]) else "-"))
-			var swant := str(expect_set.get(c, "language+,sound+,autopilot+,speed+,date+,back+"))
+			var swant := str(expect_set.get(c, "language+,sound+,autopilot+,speed+,date+,legend+,back+"))
 			var good := ",".join(got) == str(expect[c]) and ",".join(sgot) == swant and reasons_ok and rows.size() <= 10
 			if lang == "en" or not good:
 				print("pico45_menu_items_state ", c, " ", lang, ": ", ",".join(got), " | settings ", ",".join(sgot), " | locked rows show their reason ", reasons_ok, " ", "OK" if good else "FAIL")
@@ -3151,7 +3152,7 @@ func _pico45_menu_panel_in_view() -> bool:
 		var worst_name := ""
 		for c in [XrMenu.CTX_FREE, XrMenu.CTX_PORT, XrMenu.CTX_PRESTART, XrMenu.CTX_RUN, XrMenu.CTX_RESULTS]:
 			for has_data in [true, false]:
-				for lvl in [XrMenu.LEVEL_MAIN, XrMenu.LEVEL_SETTINGS]:
+				for lvl in [XrMenu.LEVEL_MAIN, XrMenu.LEVEL_SETTINGS, XrMenu.LEVEL_LEGEND]:
 					var ctx := {"ctx": c, "lang": lang, "has_data": has_data, "muted": true, "autopilot": false, "scale": 480.0, "date": "2027-05-15", "legs": r.legs, "leg_nm": 60.0}
 					var v := _pico45_in_view(XrMenu.lines_for(lvl, ctx), true)
 					if not bool(v["ok"]):
@@ -3787,4 +3788,142 @@ func _pico2_mpa_provenance() -> bool:
 	var run_ok := set_ok and refused_ok and good_ok and missing_ok
 	print("pico2 mpa fail closed: set_areas without a source plays nothing ", set_ok, ", file without a source refused and silent ", refused_ok, " [", msg, "], file with a source loads ", good_ok, ", absent file silent with no refusal ", missing_ok, " ", "OK" if run_ok else "FAIL")
 	ok = ok and run_ok
+	return ok
+
+## Review fix on PR #31: every new sound has an on-screen equivalent and a
+## legend. The cue lines name the swell period, the current and the protected
+## area (name, "approximate boundary, not an official limit", publisher and
+## date); they stay on screen when the sound is muted; they fit the frame; the
+## legend is reachable from Menu → Settings and fits the panel.
+func _pico2_cues() -> bool:
+	var ok := true
+	var re := RegEx.new()
+	re.compile("%[-+0-9.]*[sdf]")
+	var miss := 0
+	var bad_ph: PackedStringArray = []
+	for k in UiStrings.PICO2_CUE_KEYS:
+		var en := UiStrings.s(k, "en")
+		var fr := UiStrings.s(k, "fr")
+		if en.strip_edges() == "" or fr.strip_edges() == "":
+			miss += 1
+		var pe: PackedStringArray = []
+		var pf: PackedStringArray = []
+		for mm in re.search_all(en):
+			pe.append(mm.get_string())
+		for mm in re.search_all(fr):
+			pf.append(mm.get_string())
+		if pe != pf:
+			bad_ph.append(k)
+	var str_ok := miss == 0 and bad_ph.is_empty()
+	print("pico2 cue strings EN/FR present ", miss == 0, ", same placeholders ", bad_ph.is_empty(), " ", bad_ph, " ", "OK" if str_ok else "FAIL")
+	ok = ok and str_ok
+
+	# Pure lines: nothing active -> nothing written. Swell only -> one line with the baked values.
+	var none := SoundScape.cue_lines("en", {})
+	var swell_en := SoundScape.cue_lines("en", {"swell_on": true, "swell_period_s": 11.8, "swell_height_m": 0.82, "swell_from_deg": 255.0})
+	var swell_fr := SoundScape.cue_lines("fr", {"swell_on": true, "swell_period_s": 11.8, "swell_height_m": 0.82, "swell_from_deg": 255.0})
+	var cur_en := SoundScape.cue_lines("en", {"current_on": true, "current_kn": 1.5, "current_towards_deg": 90.0})
+	var long_name := "Parc naturel marin de l'estuaire de la Gironde et de la mer des Pertuis"
+	var long_pub := "Office francais de la biodiversite, Direction des aires marines"
+	var mpa_d := {"mpa_on": true, "mpa_inside": false, "mpa_name": long_name, "mpa_publisher": long_pub, "mpa_retrieved_at": "2026-12-17T10:00:00Z"}
+	var mpa_en := SoundScape.cue_lines("en", mpa_d)
+	var mpa_fr := SoundScape.cue_lines("fr", mpa_d)
+	var unnamed := SoundScape.cue_lines("en", {"mpa_on": true, "mpa_name": "", "mpa_publisher": "Self-test fixture", "mpa_retrieved_at": "2026-12-17"})
+	var pure_ok := none.is_empty() and swell_en.size() == 1 and swell_en[0] == "Swell pulse: every 11.8 s, 0.82 m, from 255°"
+	pure_ok = pure_ok and swell_fr[0] == "Houle (pulsation) : toutes les 11.8 s, 0.82 m, de 255°"
+	pure_ok = pure_ok and cur_en.size() == 1 and cur_en[0] == "Current tone: 1.5 kn towards 90°"
+	pure_ok = pure_ok and mpa_en.size() == 3 and mpa_en[0].begins_with("Protected area near: Parc naturel marin") and mpa_en[0].ends_with("…")
+	pure_ok = pure_ok and mpa_en[1] == "Approximate boundary, not an official limit" and mpa_en[2].begins_with("Source: Office francais") and mpa_en[2].ends_with(", 2026-12-17")
+	pure_ok = pure_ok and mpa_fr[1] == "Limite approximative, pas une limite officielle" and unnamed[0] == "Protected area near: n/a"
+	print("pico2 cue lines: none when silent ", none.is_empty(), ", swell [", swell_en[0], "], current [", cur_en[0], "], boundary [", " | ".join(mpa_en), "], unnamed area n/a ", unnamed[0] == "Protected area near: n/a", " ", "OK" if pure_ok else "FAIL")
+	ok = ok and pure_ok
+
+	# Width: the longest cue lines stay inside the 1920 px frame (same rule as _pico26_strings_and_strip).
+	var px_per_m := VIEW_H_PX / (2.0 * 1.5 * tan(deg_to_rad(VIEW_FOV_DEG / 2.0)))
+	var s_px := HudPanel.STRIP_PIXEL_SIZE * px_per_m
+	var font := ThemeDB.fallback_font
+	var widest := 0.0
+	var widest_line := ""
+	for l in ["en", "fr"]:
+		var lines := SoundScape.cue_lines(l, {"swell_on": true, "swell_period_s": 18.8, "swell_height_m": 10.88, "swell_from_deg": 358.0, "current_on": true, "current_kn": 18.8, "current_towards_deg": 358.0, "mpa_on": true, "mpa_inside": true, "mpa_name": long_name, "mpa_publisher": long_pub, "mpa_retrieved_at": "2026-12-17"})
+		for line in lines:
+			var w := font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, HudPanel.STRIP_FONT_SIZE).x * s_px
+			if w > widest:
+				widest = w
+				widest_line = line
+	var margin := (VIEW_W_PX - widest) / 2.0
+	var width_ok := margin >= STRIP_MIN_MARGIN_PX
+	print("pico2 cue width: widest ", "%.0f" % widest, " px of 1920, margin ", "%.1f" % margin, " px (min ", STRIP_MIN_MARGIN_PX, ") [", widest_line, "] ", "OK" if width_ok else "FAIL")
+	ok = ok and width_ok
+
+	# Runtime: a boundary near the boat writes the area name, muted or not.
+	var src_json := JSON.stringify(PICO2_TEST_SOURCE)
+	var full := src_json.substr(0, src_json.length() - 1) + "," + PICO2_TEST_RING + "}"
+	var cat := SoundScape.catalogue_from_text(full)
+	var ss := SoundScape.new()
+	ss.set_areas(cat["areas"], cat["source"])
+	var far := ss.cue_lines_now("en")
+	ss.observe_position(-0.001, 0.5, 0.0)
+	var near := ss.cue_lines_now("en")
+	ss.set_muted(true)
+	var near_muted := ss.cue_lines_now("fr")
+	ss.observe_position(0.2, 0.2, 0.0)
+	var crossing := ss.cue_lines_now("en")
+	ss.free()
+	var rt_ok := far.is_empty() and near.size() == 3 and near[0] == "Protected area near: Test square" and near[2] == "Source: Self-test fixture, 2026-12-17"
+	rt_ok = rt_ok and near_muted.size() == 3 and near_muted[0] == "Aire protégée proche : Test square"
+	rt_ok = rt_ok and crossing.size() == 3 and crossing[0] == "In protected area: Test square"
+	print("pico2 cue runtime: nothing before a position ", far.is_empty(), ", near edge [", " | ".join(near), "], still written when muted ", near_muted.size() == 3, ", crossing ping writes [", crossing[0] if crossing.size() > 0 else "", "] ", "OK" if rt_ok else "FAIL")
+	ok = ok and rt_ok
+
+	# Scene: the launch file has a swell, so the HUD writes the swell cue; it stays when muted.
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	var m: Node = packed.instantiate()
+	root.add_child(m)
+	m.call("_process", 1.0 / 60.0)
+	var panel: HudPanel = m.get("hud_panel") as HudPanel
+	var lang := str(m.get("lang"))
+	var aux_on := panel.aux.text
+	m.call("_toggle_mute")
+	m.call("_process", 1.0 / 60.0)
+	var aux_muted := panel.aux.text
+	m.call("_toggle_mute")
+	# A boundary near the boat (self-test catalogue, edge about 40 m east): the area
+	# name is written, and the hint and heel lines give way so the block does not grow
+	# by more than one line over the plain HUD.
+	var leg: Dictionary = m.get("leg")
+	var here := SkySun.track_lat_lon(leg.get("points", []), float(m.get("progress_nm")))
+	var ring := [[here.y + 0.0005, here.x - 0.05], [here.y + 0.1, here.x - 0.05], [here.y + 0.1, here.x + 0.05], [here.y + 0.0005, here.x + 0.05], [here.y + 0.0005, here.x - 0.05]]
+	var near_areas := SoundScape.areas_from_doc({"features": [{"type": "Feature", "properties": {"site_name": "Test square"}, "geometry": {"type": "Polygon", "coordinates": [ring]}}]})
+	var snd: SoundScape = m.get("sound") as SoundScape
+	snd.set_areas(near_areas, PICO2_TEST_SOURCE)
+	m.call("_process", 1.0 / 60.0)
+	var aux_mpa := panel.aux.text
+	snd.set_areas([])
+	m.call("_process", 1.0 / 60.0)
+	var mpa_scene := aux_mpa.contains(": Test square") and aux_mpa.contains(UiStrings.s("cue_mpa_note", lang)) and not aux_mpa.contains(UiStrings.s("hud_hint_menu", lang))
+	mpa_scene = mpa_scene and aux_mpa.split("\n").size() <= aux_on.split("\n").size() + 1
+	print("pico2 cue scene boundary: area name and note written ", mpa_scene, ", aux lines ", aux_mpa.split("\n").size(), " vs plain ", aux_on.split("\n").size(), " ", "OK" if mpa_scene else "FAIL")
+	ok = ok and mpa_scene
+	var swell_key := UiStrings.s("cue_swell", lang).split(":")[0].split(" (")[0]
+	var scene_ok := aux_on.contains(swell_key) and aux_muted.contains(swell_key) and aux_muted.contains(UiStrings.s("sound_off", lang))
+	# Legend: Settings has the row; the legend level lists every legend line, then Back.
+	var menu: XrMenu = m.get("menu") as XrMenu
+	m.call("_open_menu")
+	menu.set_level(XrMenu.LEVEL_SETTINGS, m.call("_menu_ctx"))
+	var legend_i := -1
+	for i in menu.rows.size():
+		if str(menu.rows[i]["id"]) == XrMenu.R_LEGEND:
+			legend_i = i
+	menu.highlight = legend_i
+	m.call("_menu_activate")
+	var at_legend := menu.level == XrMenu.LEVEL_LEGEND and menu.rows.size() == UiStrings.LEGEND_KEYS.size() + 1
+	var on_back := at_legend and str(menu.rows[menu.highlight]["id"]) == XrMenu.R_BACK
+	m.call("_menu_activate")
+	var back_to_settings := menu.level == XrMenu.LEVEL_SETTINGS
+	m.call("_close_menu")
+	m.queue_free()
+	var legend_ok := legend_i >= 0 and at_legend and on_back and back_to_settings
+	print("pico2 cue scene: HUD writes the swell cue ", aux_on.contains(swell_key), ", still when muted ", aux_muted.contains(swell_key), "; Settings -> Sound legend opens ", at_legend, ", Back highlighted ", on_back, ", Back returns to Settings ", back_to_settings, " ", "OK" if scene_ok and legend_ok else "FAIL")
+	ok = ok and scene_ok and legend_ok
 	return ok
