@@ -356,7 +356,77 @@ const TABLE := {
 		"en": "[K] close",
 		"fr": "[K] fermer",
 	},
+	# PICO-2 review fix: on-screen equivalent of the swell, current and
+	# protected-area sounds, and the sound legend (Menu → Settings).
+	"cue_swell": {
+		"en": "Swell pulse: every %s s, %s m, from %s°",
+		"fr": "Houle (pulsation) : toutes les %s s, %s m, de %s°",
+	},
+	"cue_current": {
+		"en": "Current tone: %s kn towards %s°",
+		"fr": "Courant (son) : %s kn vers %s°",
+	},
+	"cue_mpa_near": {
+		"en": "Protected area near: %s",
+		"fr": "Aire protégée proche : %s",
+	},
+	"cue_mpa_inside": {
+		"en": "In protected area: %s",
+		"fr": "Dans l'aire protégée : %s",
+	},
+	"cue_mpa_note": {
+		"en": "Approximate boundary, not an official limit",
+		"fr": "Limite approximative, pas une limite officielle",
+	},
+	"cue_mpa_source": {
+		"en": "Source: %s, %s",
+		"fr": "Source\u202f: %s, %s",
+	},
+	"menu_sound_legend": {
+		"en": "Sound legend",
+		"fr": "Légende des sons",
+	},
+	"legend_wind": {
+		"en": "Wind: hiss, louder in stronger wind",
+		"fr": "Vent : souffle, plus fort quand le vent forcit",
+	},
+	"legend_water": {
+		"en": "Water: rush on the hulls, louder with speed",
+		"fr": "Eau : bruit sur les coques, plus fort avec la vitesse",
+	},
+	"legend_creak": {
+		"en": "Creak: one per wave, from a hull",
+		"fr": "Craquement : un par vague, depuis une coque",
+	},
+	"legend_swell": {
+		"en": "Low pulse: one beat per swell period",
+		"fr": "Pulsation grave : un battement par période de houle",
+	},
+	"legend_current": {
+		"en": "Steady tone: ocean current, from its direction",
+		"fr": "Son continu : courant, depuis sa direction",
+	},
+	"legend_mpa": {
+		"en": "High tone, ping: protected area near, crossed",
+		"fr": "Son aigu, bip : aire protégée proche, franchie",
+	},
+	"legend_hud": {
+		"en": "Also written on the HUD: swell, current, protected area",
+		"fr": "Aussi écrit sur le HUD : houle, courant, aire protégée",
+	},
 }
+
+## PICO-2 review-fix keys (cues and sound legend), checked by _pico2_cues.
+const PICO2_CUE_KEYS: PackedStringArray = [
+	"cue_swell", "cue_current", "cue_mpa_near", "cue_mpa_inside", "cue_mpa_note", "cue_mpa_source",
+	"menu_sound_legend", "legend_wind", "legend_water", "legend_creak", "legend_swell",
+	"legend_current", "legend_mpa", "legend_hud",
+]
+
+## Lines of the sound legend (Menu → Settings → Sound legend), in order.
+const LEGEND_KEYS: PackedStringArray = [
+	"legend_wind", "legend_water", "legend_creak", "legend_swell", "legend_current", "legend_mpa", "legend_hud",
+]
 
 ## PICO-45 keys (docs/GAME-DESIGN.md section 9), checked by _pico45_strings_en_fr.
 const PICO45_KEYS: PackedStringArray = [

@@ -40,6 +40,7 @@ const HIGHLIGHT_COLOUR := Color(0.12, 0.28, 0.55, 0.95)
 const LEVEL_MAIN := "main"
 const LEVEL_SETTINGS := "settings"
 const LEVEL_STAGES := "stages"
+const LEVEL_LEGEND := "legend"
 
 ## Menu contexts, the columns of the 6.5 matrix.
 const CTX_FREE := "free_underway"
@@ -68,6 +69,9 @@ const R_SPEED := "speed"
 const R_DATE := "date"
 const R_PAGE_NEXT := "page_next"
 const R_PAGE_PREV := "page_prev"
+const R_LEGEND := "legend"
+const R_LEGEND_LINE := "legend_line"
+const INFO_COLOUR := Color(0.85, 0.9, 1.0)
 
 var is_open := false
 var level := LEVEL_MAIN
@@ -155,6 +159,17 @@ static func settings_rows(ctx: Dictionary) -> Array[Dictionary]:
 	out.append(_row(R_AUTOPILOT, UiStrings.s("menu_set_autopilot", lang) % (on if bool(ctx.get("autopilot", true)) else off), true, "", lang))
 	out.append(_row(R_SPEED, UiStrings.s("menu_set_speed", lang) % int(float(ctx.get("scale", 120.0))), not run, "menu_locked_run", lang))
 	out.append(_row(R_DATE, UiStrings.s("menu_set_date", lang) % (date if date != "" else "n/a"), not run, "menu_locked_run", lang))
+	out.append(_row(R_LEGEND, UiStrings.s("menu_sound_legend", lang), true, "", lang))
+	out.append(_row(R_BACK, UiStrings.s("menu_back", lang), true, "", lang))
+	return out
+
+## PICO-2 review fix: the sound legend. Its lines are information rows (not
+## choosable, drawn in the info colour, not the locked grey), then Back.
+static func legend_rows(ctx: Dictionary) -> Array[Dictionary]:
+	var lang := str(ctx.get("lang", "en"))
+	var out: Array[Dictionary] = []
+	for k in UiStrings.LEGEND_KEYS:
+		out.append({"id": R_LEGEND_LINE, "text": UiStrings.s(k, lang), "enabled": false, "info": true})
 	out.append(_row(R_BACK, UiStrings.s("menu_back", lang), true, "", lang))
 	return out
 
@@ -175,6 +190,8 @@ static func rows_for(lvl: String, ctx: Dictionary) -> Array[Dictionary]:
 			return settings_rows(ctx)
 		LEVEL_STAGES:
 			return stage_rows(ctx)
+		LEVEL_LEGEND:
+			return legend_rows(ctx)
 	return main_rows(ctx)
 
 ## Title line of a level, and the footer line (empty: none).
@@ -183,6 +200,8 @@ static func title_for(lvl: String, ctx: Dictionary) -> String:
 	match lvl:
 		LEVEL_SETTINGS:
 			return UiStrings.s("menu_settings", lang)
+		LEVEL_LEGEND:
+			return UiStrings.s("menu_sound_legend", lang)
 		LEVEL_STAGES:
 			var legs: Array = ctx.get("legs", [])
 			var pages := StageList.page_count(legs.size())
@@ -469,7 +488,8 @@ func _draw(ctx: Dictionary) -> void:
 		if i == 0:
 			l.modulate = TITLE_COLOUR
 		elif i - 1 < rows.size():
-			l.modulate = Color(1, 1, 1) if bool(rows[i - 1]["enabled"]) else LOCKED_COLOUR
+			var r: Dictionary = rows[i - 1]
+			l.modulate = INFO_COLOUR if bool(r.get("info", false)) else (Color(1, 1, 1) if bool(r["enabled"]) else LOCKED_COLOUR)
 			row_ranges.append(Vector2(y, y - h))
 		else:
 			l.modulate = Color(0.85, 0.9, 1.0)

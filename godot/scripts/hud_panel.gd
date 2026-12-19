@@ -52,7 +52,8 @@ static func fmt(v: float, d := 1) -> String:
 
 ## d keys: mode_label, date, sim_s, tws, gust, wdir, hs, wvper, wvdir,
 ## speed_kn, progress_nm, leg_nm, sun_na, extra (PackedStringArray), hints
-## (bool, default true: the two key-hint lines; PICO-45 turns them off in a run).
+## (bool, default true: the two key-hint lines; PICO-45 turns them off in a run),
+## menu_hint (bool, default true: the menu hint line).
 ## Returns {mode, body, full}. mode is the mode label (n/a if empty).
 static func strip(lang: String, d: Dictionary) -> Dictionary:
 	var mode := str(d.get("mode_label", "")).strip_edges()
@@ -81,7 +82,9 @@ static func strip(lang: String, d: Dictionary) -> Dictionary:
 	if bool(d.get("hints", true)):
 		secondary.append(UiStrings.s("hud_hint_keys", lang))
 		secondary.append(UiStrings.s("hud_hint_more", lang))
-	secondary.append(UiStrings.s("hud_hint_menu", lang))
+	# PICO-2 review fix: menu_hint false (a boundary cue is written) frees that line too.
+	if bool(d.get("menu_hint", true)):
+		secondary.append(UiStrings.s("hud_hint_menu", lang))
 	var aux_text := "\n".join(secondary)
 	return {"mode": mode, "body": body, "aux": aux_text, "full": mode + "\n" + body + "\n" + aux_text}
 

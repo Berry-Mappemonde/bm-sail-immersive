@@ -280,11 +280,13 @@ func _xr_stick_y() -> float:
 
 # ---------------------------------------------------------------- audio --
 func _build_audio() -> void:
-	# PICO-26: three generated layers (wind, water, creaks), see sound_scape.gd and docs/AUDIO.md.
+	# PICO-26 layers plus swell, current and MPA boundaries (sound_scape.gd, docs/AUDIO.md).
 	sound = SoundScape.new()
 	sound.name = "SoundScape"
 	add_child(sound)
 	sound.attach(boat)
+	# No catalogue in this tree: the boundary layer stays silent (n/a).
+	sound.load_boundaries("res://data/mpa-boundaries.json")
 
 func _toggle_mute() -> void:
 	sound.toggle_muted()
@@ -598,8 +600,11 @@ func _menu_activate() -> void:
 			_restart_run()
 		XrMenu.R_RESUME, XrMenu.R_CLOSE:
 			_close_menu()
+		XrMenu.R_LEGEND:
+			menu.set_level(XrMenu.LEVEL_LEGEND, _menu_ctx())
 		XrMenu.R_BACK:
-			menu.set_level(XrMenu.LEVEL_MAIN, _menu_ctx())
+			# The sound legend goes back to Settings; the other levels to the main menu.
+			menu.set_level(XrMenu.LEVEL_SETTINGS if menu.level == XrMenu.LEVEL_LEGEND else XrMenu.LEVEL_MAIN, _menu_ctx())
 		XrMenu.R_LANG:
 			_toggle_lang()
 		XrMenu.R_SOUND:
@@ -732,7 +737,7 @@ func _process(dt: float) -> void:
 		_push_sun()
 		if sail_wake != null:
 			sail_wake.apply(NAN, true, NAN, {"absent": true}, NAN)
-		sound.update(NAN, NAN, NAN, {"absent": true}, NAN)
+		sound.update(NAN, NAN, NAN, {"absent": true}, NAN, scene_t)
 		_update_hud(NAN, NAN, NAN, NAN, NAN, NAN, NAN)
 		return
 	var hour := sim_s / 3600.0
@@ -844,7 +849,13 @@ func _process(dt: float) -> void:
 		var boom_now := helm.boom_deg(_trim_target) if is_finite(twa) else NAN
 		sail_wake.apply(boom_now, twa < 0.0, _boat_speed_kn, sea, _heel_deg)
 
-	sound.update(tws, _boat_speed_kn, hs, sea, ph)
+	var swell_h := store.at(progress_nm, hour, "swell_wave_height")
+	var swell_p := store.at(progress_nm, hour, "swell_wave_period")
+	var swell_d := store.at(progress_nm, hour, "swell_wave_direction")
+	var current_kn := store.at(progress_nm, hour, "ocean_current_velocity")
+	var current_to := store.at(progress_nm, hour, "ocean_current_direction")
+	var here := SkySun.track_lat_lon(leg.get("points", []), progress_nm)
+	sound.update(tws, _boat_speed_kn, hs, sea, ph, scene_t, swell_p, swell_h, swell_d, current_kn, current_to, here.x, here.y, _heading)
 	_update_hud(tws, wdir, gust, hs, wvdir, wvper, twa)
 
 ## Active baked sample: voyage seconds and the leg position at progress_nm.
@@ -862,10 +873,19 @@ func _update_hud(tws: float, wdir: float, gust: float, hs: float, wvdir: float, 
 		t = store.label(lang)
 	var dep_shown := selected_date if selected_date != "" else store.departure_date()
 	var extra: PackedStringArray = []
-	extra.append(BoatPhysics.hud_motion_line(lang, _heel_deg, _leeway_deg))
+	# While a boundary cue is written (three lines), the estimated heel/leeway line,
+	# the run-limit line and the key/menu hint lines give way to it, so the HUD
+	# stays inside the view in a regatta too.
+	var mpa_cue := sound != null and sound.mpa_cue_active()
+	if not mpa_cue:
+		extra.append(BoatPhysics.hud_motion_line(lang, _heel_deg, _leeway_deg))
 	extra.append(helm.helm_line(lang) + "  ·  " + HelmInput.trim_line(lang, helm.trim_state(_trim_target)))
 	if sound != null and sound.is_muted():
 		extra.append(UiStrings.s("sound_off", lang))
+	# PICO-2 review fix: what the swell, current and boundary sounds say, written
+	# on the HUD whether the sound is on or muted (sound_scape.gd cue_lines).
+	if sound != null:
+		extra.append_array(sound.cue_lines_now(lang))
 	if route.at_port and not route.panel_visible():
 		extra.append(UiStrings.s("hud_at_port", lang))
 	# PICO-45 run lines: ghost gaps (+ = ahead of you), legend and run limit.
@@ -882,8 +902,9 @@ func _update_hud(tws: float, wdir: float, gust: float, hs: float, wvdir: float, 
 			if i == 0:
 				gl += "  ·  " + UiStrings.s("run_gap_legend", lang)
 			extra.append(gl)
-		extra.append(limit_line)
-	elif in_run:
+		if not mpa_cue:
+			extra.append(limit_line)
+	elif in_run and not mpa_cue:
 		extra.append(limit_line)
 	_update_beacons()
 	var sun_na := sky_sun != null and sky_sun.is_na
@@ -891,7 +912,8 @@ func _update_hud(tws: float, wdir: float, gust: float, hs: float, wvdir: float, 
 		"mode_label": t, "date": dep_shown, "sim_s": sim_s,
 		"tws": tws, "gust": gust, "wdir": wdir, "hs": hs, "wvper": wvper, "wvdir": wvdir,
 		"speed_kn": _boat_speed_kn, "progress_nm": progress_nm, "leg_nm": float(leg["length_nm"]),
-		"sun_na": sun_na, "extra": extra, "hints": run.state == ScenarioRun.ST_IDLE,
+		"sun_na": sun_na, "extra": extra,
+		"hints": run.state == ScenarioRun.ST_IDLE and not mpa_cue, "menu_hint": not mpa_cue,
 	})
 	banner.text = str(shown["mode"])
 	banner.modulate = BANNER_CLIMO_COLOR if (not no_data and store.mode() == "climatology") else Color(0.7, 1.0, 0.8)

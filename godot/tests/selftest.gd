@@ -35,6 +35,7 @@ func _init() -> void:
 	call_deferred("_finish")
 
 func _finish() -> void:
+	_ok = _pico2_helm_under_10s() and _ok
 	_ok = _cockpit() and _ok
 	_ok = _sky_sun() and _ok
 	_ok = _ocean_surface() and _ok
@@ -49,6 +50,10 @@ func _finish() -> void:
 	_ok = _pico26_mute_frames() and _ok
 	_ok = _pico26_scene() and _ok
 	_ok = _pico26_strings_and_strip() and _ok
+	_ok = _pico2_sonify() and _ok
+	_ok = _pico2_mpa_provenance() and _ok
+	_ok = _pico2_cues() and _ok
+	_ok = _pico2_silent_fast_path() and _ok
 	_ok = _pico43_catalogue() and _ok
 	_ok = _pico43_hidden_while_sailing() and _ok
 	_ok = _pico43_out_of_coverage() and _ok
@@ -2173,7 +2178,7 @@ func _pico26_scene() -> bool:
 		print("FAIL pico26 main has no SoundScape")
 		m.queue_free()
 		return false
-	# Player budget: at most 3, mix rate <= 22 050 Hz, buffer <= 0.25 s, 3D on named anchors.
+	# Player budget: at most SoundScape.MAX_PLAYERS, mix rate <= 22 050 Hz, buffer <= 0.25 s, 3D on named anchors.
 	var all_players: Array[Node] = []
 	all_players.append_array(m.find_children("*", "AudioStreamPlayer", true, false))
 	all_players.append_array(m.find_children("*", "AudioStreamPlayer3D", true, false))
@@ -2838,7 +2843,7 @@ func _pico45_menu_items_state() -> bool:
 		XrMenu.CTX_RESULTS: "free+,regatta+,staged+,port_info-,next_port+,settings+,credits+,restart+,close+",
 	}
 	var expect_set := {
-		XrMenu.CTX_RUN: "language+,sound+,autopilot+,speed-,date-,back+",
+		XrMenu.CTX_RUN: "language+,sound+,autopilot+,speed-,date-,legend+,back+",
 	}
 	for c in expect:
 		for lang in ["en", "fr"]:
@@ -2854,7 +2859,7 @@ func _pico45_menu_items_state() -> bool:
 			var sgot: PackedStringArray = []
 			for r in srows:
 				sgot.append(str(r["id"]) + ("+" if bool(r["enabled"]) else "-"))
-			var swant := str(expect_set.get(c, "language+,sound+,autopilot+,speed+,date+,back+"))
+			var swant := str(expect_set.get(c, "language+,sound+,autopilot+,speed+,date+,legend+,back+"))
 			var good := ",".join(got) == str(expect[c]) and ",".join(sgot) == swant and reasons_ok and rows.size() <= 10
 			if lang == "en" or not good:
 				print("pico45_menu_items_state ", c, " ", lang, ": ", ",".join(got), " | settings ", ",".join(sgot), " | locked rows show their reason ", reasons_ok, " ", "OK" if good else "FAIL")
@@ -3148,7 +3153,7 @@ func _pico45_menu_panel_in_view() -> bool:
 		var worst_name := ""
 		for c in [XrMenu.CTX_FREE, XrMenu.CTX_PORT, XrMenu.CTX_PRESTART, XrMenu.CTX_RUN, XrMenu.CTX_RESULTS]:
 			for has_data in [true, false]:
-				for lvl in [XrMenu.LEVEL_MAIN, XrMenu.LEVEL_SETTINGS]:
+				for lvl in [XrMenu.LEVEL_MAIN, XrMenu.LEVEL_SETTINGS, XrMenu.LEVEL_LEGEND]:
 					var ctx := {"ctx": c, "lang": lang, "has_data": has_data, "muted": true, "autopilot": false, "scale": 480.0, "date": "2027-05-15", "legs": r.legs, "leg_nm": 60.0}
 					var v := _pico45_in_view(XrMenu.lines_for(lvl, ctx), true)
 					if not bool(v["ok"]):
@@ -3471,4 +3476,528 @@ func _pico45_free_sail_unchanged() -> bool:
 	good = good and not route.at_port and panels_hidden and (m.get("hud") as Label3D).visible and in_cockpit and float(m.get("progress_nm")) > 0.0
 	m.queue_free()
 	print("pico45_free_sail_unchanged opens in the cockpit ", in_cockpit, ", Free sail idle, autopilot on, offset 0, voyage x120, underway, no panel or beacon shown ", panels_hidden, ", HUD shown, boat moving ", "OK" if good else "FAIL")
+	return good
+
+## From launch (scene in the tree, free sail, autopilot on) a held helm is manual
+## before 10 s of scene time and before 10 s of wall time. The voyage clock is
+## not required: free sail is not stopped at a port.
+func _pico2_helm_under_10s() -> bool:
+	var t0 := Time.get_ticks_usec()
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	var m: Node = packed.instantiate()
+	root.add_child(m)
+	Input.action_press("helm_right")
+	var helm: HelmInput = m.get("helm") as HelmInput
+	var taken := -1.0
+	var manual := false
+	for _i in 600:
+		m.call("_process", 1.0 / 60.0)
+		if helm != null and not helm.autopilot and absf(helm.offset_deg) > 0.0:
+			taken = float(m.get("scene_t"))
+			manual = helm.helm_line("en").begins_with("Helm: manual") and helm.helm_line("fr").begins_with("Barre : manuelle")
+			break
+		if float(m.get("scene_t")) >= 10.0:
+			break
+	Input.action_release("helm_right")
+	var wall := float(Time.get_ticks_usec() - t0) / 1000000.0
+	var at_port: bool = (m.get("route") as RouteStops).at_port
+	var good := taken >= 0.0 and taken < 10.0 and wall < 10.0 and manual and not at_port
+	print("pico2 helm taken in ", "%.4f" % taken, " s of scene time (limit 10 s), wall ", "%.3f" % wall, " s from launch, manual label ", manual, ", not at a port ", not at_port, " ", "OK" if good else "FAIL")
+	m.queue_free()
+	return good
+
+## Provenance used only inside the self-test (example.org is reserved for
+## examples). No real protected-area polygon or publisher is implied.
+const PICO2_TEST_SOURCE := {
+	"source_url": "https://example.org/selftest-only",
+	"publisher": "Self-test fixture",
+	"licence": "test only",
+	"retrieved_at": "2026-12-17",
+}
+const PICO2_TEST_RING := '"features":[{"type":"Feature","properties":{"site_id":"test-square","site_name":"Test square"},"geometry":{"type":"Polygon","coordinates":[[[0.0,0.0],[1.0,0.0],[1.0,1.0],[0.0,1.0],[0.0,0.0]]]}}]'
+
+## Swell period from the baked analysis file is a 3D pulse. A file with a null
+## swell stays silent. Ocean current is absent on the shipped bakes, so that
+## layer is silent there and audible only when a finite velocity is supplied.
+## MPA boundaries are audible for a GeoJSON ring (3D ping on a crossing, tone
+## when the point is near the edge). The shipped catalogue is missing, so the
+## running scene stays silent on that layer.
+func _pico2_sonify() -> bool:
+	var ok := true
+	var analysis := WeatherStore.new()
+	var reanalysis := WeatherStore.new()
+	var a_ok := analysis.load_file("res://data/weather-analysis-2026-12-03.json")
+	var r_ok := reanalysis.load_file("res://data/weather-reanalysis-2026-07-14.json")
+	var per := analysis.at(0.0, 0.0, "swell_wave_period")
+	var sh := analysis.at(0.0, 0.0, "swell_wave_height")
+	var sd := analysis.at(0.0, 0.0, "swell_wave_direction")
+	var era_per := reanalysis.at(0.0, 0.0, "swell_wave_period")
+	var era_h := reanalysis.at(0.0, 0.0, "swell_wave_height")
+	var cur := analysis.at(0.0, 0.0, "ocean_current_velocity")
+	var cur_dir := analysis.at(0.0, 0.0, "ocean_current_direction")
+	var gain := SoundScape.swell_gain(per, sh)
+	var env_peak := SoundScape.swell_envelope(per * 0.25, per)
+	var env_quiet := SoundScape.swell_envelope(per * 0.75, per)
+	var env_next := SoundScape.swell_envelope(per * 1.25, per)
+	var maths := a_ok and r_ok and is_finite(per) and per > 0.0 and is_finite(sh) and sh > 0.0 and is_finite(sd)
+	maths = maths and gain > 0.0 and is_equal_approx(env_peak, 1.0) and env_quiet == 0.0 and is_equal_approx(env_next, 1.0)
+	maths = maths and SoundScape.swell_gain(era_per, era_h) == 0.0 and is_nan(era_per)
+	maths = maths and is_nan(cur) and is_nan(cur_dir) and SoundScape.current_gain(cur) == 0.0
+	maths = maths and SoundScape.current_gain(1.5) > 0.0 and SoundScape.current_hz(1.5) > SoundScape.CURRENT_F_BASE_HZ
+	var north := SoundScape.source_local_offset(0.0, 0.0, SoundScape.SOURCE_DISTANCE_M)
+	var east := SoundScape.source_local_offset(90.0, 0.0, SoundScape.SOURCE_DISTANCE_M)
+	var no_bearing := SoundScape.source_local_offset(NAN, 0.0, SoundScape.SOURCE_DISTANCE_M)
+	maths = maths and is_equal_approx(north.z, -SoundScape.SOURCE_DISTANCE_M) and is_equal_approx(north.x, 0.0)
+	maths = maths and is_equal_approx(east.x, SoundScape.SOURCE_DISTANCE_M) and is_equal_approx(east.z, 0.0)
+	maths = maths and no_bearing == Vector3.ZERO
+	print("pico2 swell maths: analysis period ", per, " s height ", sh, " m from ", sd, " deg, gain ", gain, ", reanalysis swell silent ", is_nan(era_per), ", shipped current n/a ", is_nan(cur), " ", "OK" if maths else "FAIL")
+	ok = ok and maths
+
+	var ss := SoundScape.new()
+	ss.set_swell(per, sh, sd)
+	var peak_buf := ss.render_swell(int(0.3 * SoundScape.MIX_RATE), per * 0.25)
+	var peak := 0.0
+	for i in range(peak_buf.size() - 200, peak_buf.size()):
+		peak = maxf(peak, absf(peak_buf[i].x))
+	var trough := ss.render_swell(int(0.05 * SoundScape.MIX_RATE), per * 0.75)
+	var trough_zero := true
+	for v in trough:
+		if v != Vector2.ZERO:
+			trough_zero = false
+	var again := SoundScape.new()
+	again.set_swell(per, sh, sd)
+	var next_buf := again.render_swell(int(0.3 * SoundScape.MIX_RATE), per * 1.25)
+	var next_peak := 0.0
+	for i in range(next_buf.size() - 200, next_buf.size()):
+		next_peak = maxf(next_peak, absf(next_buf[i].x))
+	var era := SoundScape.new()
+	era.set_swell(era_per, era_h, NAN)
+	var era_buf := era.render_swell(int(0.2 * SoundScape.MIX_RATE), 1.0)
+	var era_zero := true
+	for v in era_buf:
+		if v != Vector2.ZERO:
+			era_zero = false
+	var heard := peak > 0.05 and next_peak > 0.05 and trough_zero and era_zero
+	print("pico2 swell audible: peak ", "%.3f" % peak, " one period later ", "%.3f" % next_peak, ", quiet half exact 0 ", trough_zero, ", reanalysis buffer exact 0 ", era_zero, " ", "OK" if heard else "FAIL")
+	ok = ok and heard
+
+	var cur_ss := SoundScape.new()
+	cur_ss.set_current(1.5, 90.0)
+	var cur_buf := cur_ss.render_current(int(0.3 * SoundScape.MIX_RATE))
+	var cur_peak := 0.0
+	for i in range(cur_buf.size() - 200, cur_buf.size()):
+		cur_peak = maxf(cur_peak, absf(cur_buf[i].x))
+	var cur_miss := SoundScape.new()
+	cur_miss.set_current(cur, cur_dir)
+	var miss_buf := cur_miss.render_current(int(0.1 * SoundScape.MIX_RATE))
+	var miss_zero := true
+	for v in miss_buf:
+		if v != Vector2.ZERO:
+			miss_zero = false
+	var cur_ok := cur_peak > 0.05 and miss_zero and cur_ss._current_towards == 90.0 and is_nan(cur_miss._current_towards)
+	print("pico2 current audible when velocity is finite (peak ", "%.3f" % cur_peak, "), shipped n/a buffer exact 0 ", miss_zero, " ", "OK" if cur_ok else "FAIL")
+	ok = ok and cur_ok
+
+	var square := '{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"site_id":"test-square","site_name":""},"geometry":{"type":"Polygon","coordinates":[[[0.0,0.0],[1.0,0.0],[1.0,1.0],[0.0,1.0],[0.0,0.0]],[[0.4,0.4],[0.6,0.4],[0.6,0.6],[0.4,0.6],[0.4,0.4]]]}}]}'
+	var areas := SoundScape.areas_from_text(square)
+	var hole := not SoundScape.areas_contain(0.5, 0.5, areas)
+	var inside := SoundScape.areas_contain(0.2, 0.2, areas)
+	var outside := not SoundScape.areas_contain(2.0, 2.0, areas)
+	var named := str(areas[0]["id"]) == "test-square" and str(areas[0]["name"]) == ""
+	var near := SoundScape.nearest_boundary(0.5, -0.001, areas)
+	var near_gain := SoundScape.mpa_gain(float(near["dist_m"]))
+	var deep := SoundScape.mpa_gain(float(SoundScape.nearest_boundary(0.2, 0.2, areas)["dist_m"]))
+	var geom_ok := areas.size() == 1 and hole and inside and outside and named and near_gain > 0.0 and deep == 0.0 and not bool(near["inside"])
+	print("pico2 mpa geometry: inside the ring ", inside, ", hole is outside ", hole, ", near-edge gain ", "%.3f" % near_gain, " m ", near["dist_m"], ", deep interior tone 0 ", deep == 0.0, ", empty name kept ", named, " ", "OK" if geom_ok else "FAIL")
+	ok = ok and geom_ok
+
+	var edge := SoundScape.new()
+	edge.set_areas(areas, PICO2_TEST_SOURCE)
+	var first := edge.observe_position(-0.001, 0.5, 0.0)
+	var tone := edge.render_mpa(int(0.3 * SoundScape.MIX_RATE))
+	var tone_peak := 0.0
+	for i in range(tone.size() - 200, tone.size()):
+		tone_peak = maxf(tone_peak, absf(tone[i].x))
+	var crossed := edge.observe_position(0.2, 0.2, 0.0)
+	var ping := edge.render_mpa(int(0.2 * SoundScape.MIX_RATE))
+	var ping_peak := 0.0
+	for v in ping:
+		ping_peak = maxf(ping_peak, absf(v.x))
+	var placed := edge.mpa_player == null
+	var boat := Node3D.new()
+	for anchor_name in ["Bridgedeck", "Hull_Port", "Hull_Starboard"]:
+		var marker := Marker3D.new()
+		marker.name = anchor_name
+		boat.add_child(marker)
+	root.add_child(boat)
+	var spatial := SoundScape.new()
+	spatial.name = "SpatialScape"
+	root.add_child(spatial)
+	spatial.attach(boat)
+	spatial.set_areas(areas, PICO2_TEST_SOURCE)
+	spatial.set_swell(per, sh, 0.0)
+	spatial.set_current(1.5, 90.0)
+	spatial.observe_position(-0.001, 0.5, 0.0)
+	spatial._place_player(spatial.swell_player, 0.0, 0.0)
+	spatial._place_player(spatial.current_player, 90.0, 0.0)
+	var players_3d := spatial.swell_player is AudioStreamPlayer3D and spatial.current_player is AudioStreamPlayer3D and spatial.mpa_player is AudioStreamPlayer3D
+	var parents_ok := spatial.swell_player.get_parent().name == "Bridgedeck" and spatial.current_player.get_parent().name == "Bridgedeck" and spatial.mpa_player.get_parent().name == "Bridgedeck"
+	var swell_at := is_equal_approx(spatial.swell_player.position.length(), SoundScape.SOURCE_DISTANCE_M)
+	var current_at := is_equal_approx(spatial.current_player.position.x, SoundScape.SOURCE_DISTANCE_M)
+	var mpa_off := spatial.mpa_player.position.length() > 1.0
+	var spatial_ok := not first and tone_peak > 0.05 and crossed and ping_peak > 0.05 and placed and players_3d and parents_ok and swell_at and current_at and mpa_off and spatial.player_count() == 6
+	print("pico2 mpa 3D: first sample is not a crossing ", not first, ", near tone ", "%.3f" % tone_peak, ", crossing ping ", "%.3f" % ping_peak, ", players on Bridgedeck ", parents_ok, ", swell offset ", spatial.swell_player.position, ", current offset ", spatial.current_player.position, ", boundary offset ", spatial.mpa_player.position, " ", "OK" if spatial_ok else "FAIL")
+	ok = ok and spatial_ok
+	spatial.queue_free()
+	boat.queue_free()
+
+	var mute_ss := SoundScape.new()
+	mute_ss.set_swell(per, sh, sd)
+	mute_ss.set_current(1.5, 90.0)
+	mute_ss.set_areas(areas, PICO2_TEST_SOURCE)
+	mute_ss.observe_position(-0.001, 0.5, 0.0)
+	mute_ss.render_swell(int(0.2 * SoundScape.MIX_RATE), per * 0.25)
+	mute_ss.render_current(int(0.2 * SoundScape.MIX_RATE))
+	mute_ss.render_mpa(int(0.2 * SoundScape.MIX_RATE))
+	mute_ss.start_boundary_ping()
+	mute_ss.set_muted(true)
+	var fade_n := int(0.2 * SoundScape.MIX_RATE)
+	var muted_zero := true
+	var muted_layers := {
+		"swell": mute_ss.render_swell(int(0.3 * SoundScape.MIX_RATE), per * 0.25),
+		"current": mute_ss.render_current(int(0.3 * SoundScape.MIX_RATE)),
+		"mpa": mute_ss.render_mpa(int(0.3 * SoundScape.MIX_RATE)),
+	}
+	for k in muted_layers:
+		var buf: PackedVector2Array = muted_layers[k]
+		for i in range(fade_n, buf.size()):
+			if buf[i] != Vector2.ZERO:
+				muted_zero = false
+	print("pico2 new layers mute to exact 0 after ", SoundScape.MUTE_FADE_S, " s ", muted_zero, " ", "OK" if muted_zero else "FAIL")
+	ok = ok and muted_zero
+	ss.free()
+	again.free()
+	era.free()
+	cur_ss.free()
+	cur_miss.free()
+	edge.free()
+	mute_ss.free()
+
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	var m: Node = packed.instantiate()
+	root.add_child(m)
+	m.call("_process", 1.0 / 60.0)
+	var sound: SoundScape = m.get("sound") as SoundScape
+	var store: WeatherStore = m.get("store") as WeatherStore
+	var opened := str(store.path)
+	var scene_per := store.at(0.0, 0.0, "swell_wave_period")
+	var scene_h := store.at(0.0, 0.0, "swell_wave_height")
+	var scene_cur := store.at(0.0, 0.0, "ocean_current_velocity")
+	var launch_ok := opened.ends_with("weather-analysis-2026-12-03.json")
+	launch_ok = launch_ok and is_equal_approx(sound._swell_target, SoundScape.swell_gain(scene_per, scene_h)) and sound._swell_target > 0.0
+	launch_ok = launch_ok and sound._current_target == 0.0 and is_nan(scene_cur) and sound.boundary_count() == 0
+	launch_ok = launch_ok and sound.swell_player is AudioStreamPlayer3D and sound.swell_player.get_parent().name == "Bridgedeck"
+	launch_ok = launch_ok and is_equal_approx(sound.swell_player.position.length(), SoundScape.SOURCE_DISTANCE_M)
+	launch_ok = launch_ok and sound.current_player.position == Vector3.ZERO and sound.mpa_player.position == Vector3.ZERO
+	var mpa_silent := true
+	for v in sound.render_mpa(64):
+		if v != Vector2.ZERO:
+			mpa_silent = false
+	launch_ok = launch_ok and mpa_silent and sound.player_count() <= SoundScape.MAX_PLAYERS
+	print("pico2 launch file ", opened.get_file(), " swell target ", sound._swell_target, " (3D ", sound.swell_player.position, "), current target ", sound._current_target, ", mpa areas ", sound.boundary_count(), " ", "OK" if launch_ok else "FAIL")
+	ok = ok and launch_ok
+	m.queue_free()
+	return ok
+
+## Review fix on PR #31: the MPA layer fails closed. A catalogue without
+## source_url, publisher, licence and retrieved_at (or with a non-https URL or
+## no ISO date) loads nothing, stays silent and says why. set_areas without a
+## cited source is empty too. A catalogue with all four keys loads.
+func _pico2_mpa_provenance() -> bool:
+	var ok := true
+	var src_json := JSON.stringify(PICO2_TEST_SOURCE)
+	var full := src_json.substr(0, src_json.length() - 1) + "," + PICO2_TEST_RING + "}"
+	var bare := "{\"type\":\"FeatureCollection\"," + PICO2_TEST_RING + "}"
+	var good_cat := SoundScape.catalogue_from_text(full)
+	var bare_cat := SoundScape.catalogue_from_text(bare)
+	var accepted := bool(good_cat["ok"]) and (good_cat["areas"] as Array).size() == 1 and str((good_cat["source"] as Dictionary).get("publisher", "")) == "Self-test fixture"
+	var bare_refused := not bool(bare_cat["ok"]) and (bare_cat["areas"] as Array).is_empty() and str(bare_cat["reason"]) == "missing source_url, publisher, licence, retrieved_at"
+	# One key missing or empty at a time: refused, and the reason names that key.
+	var each_refused := true
+	for k in SoundScape.MPA_REQUIRED_KEYS:
+		for blank in [true, false]:
+			var d: Dictionary = (JSON.parse_string(full) as Dictionary)
+			if blank:
+				d[k] = "  "
+			else:
+				d.erase(k)
+			var c := SoundScape.catalogue_from_text(JSON.stringify(d))
+			if bool(c["ok"]) or not (c["areas"] as Array).is_empty() or str(c["reason"]) != "missing " + k:
+				each_refused = false
+	var d_http: Dictionary = JSON.parse_string(full)
+	d_http["source_url"] = "http://example.org/selftest-only"
+	var d_date: Dictionary = JSON.parse_string(full)
+	d_date["retrieved_at"] = "last week"
+	var d_num: Dictionary = JSON.parse_string(full)
+	d_num["licence"] = 4
+	var http_refused := not bool(SoundScape.catalogue_from_text(JSON.stringify(d_http))["ok"])
+	var date_refused := not bool(SoundScape.catalogue_from_text(JSON.stringify(d_date))["ok"])
+	var num_refused := not bool(SoundScape.catalogue_from_text(JSON.stringify(d_num))["ok"])
+	var junk_refused := not bool(SoundScape.catalogue_from_text("[1, 2]")["ok"]) and not bool(SoundScape.catalogue_from_text("")["ok"])
+	# Malformed values that pass a prefix check: refused, no areas, reason names the field.
+	var bad_values := [
+		["source_url", "https://"],
+		["source_url", "https:///x"],
+		["source_url", "https://?q=1"],
+		["source_url", "https://#top"],
+		["source_url", "https://user@/x"],
+		["source_url", "https://example"],
+		["source_url", "https://example.org:abc/x"],
+		["retrieved_at", "2026-02-31"],
+		["retrieved_at", "2026-02-31junk"],
+		["retrieved_at", "2026-02-28junk"],
+		["retrieved_at", "2026/02/28"],
+		["retrieved_at", "2026-13-01"],
+		["retrieved_at", "2026-00-10"],
+		["retrieved_at", "2025-02-29"],
+		["retrieved_at", "2026-02-28T25:00:00Z"],
+		["retrieved_at", "2026-02-28T10:00:00+02:00"],
+	]
+	var malformed_refused := true
+	var malformed_failures: PackedStringArray = []
+	for pair in bad_values:
+		var dm: Dictionary = JSON.parse_string(full)
+		dm[pair[0]] = pair[1]
+		var cm := SoundScape.catalogue_from_text(JSON.stringify(dm))
+		if bool(cm["ok"]) or not (cm["areas"] as Array).is_empty() or not str(cm["reason"]).begins_with(str(pair[0])):
+			malformed_refused = false
+			malformed_failures.append("%s=%s" % [pair[0], pair[1]])
+	# Real values still load.
+	var good_values := [
+		["source_url", "https://data.example.org:8443/mpa?v=1#x"],
+		["retrieved_at", "2028-02-29"],
+		["retrieved_at", "2026-12-07T04:44:39Z"],
+		["retrieved_at", "2026-12-07T04:44:39.5+00:00"],
+	]
+	var real_accepted := true
+	for pair in good_values:
+		var dg: Dictionary = JSON.parse_string(full)
+		dg[pair[0]] = pair[1]
+		var cg := SoundScape.catalogue_from_text(JSON.stringify(dg))
+		if not bool(cg["ok"]) or (cg["areas"] as Array).size() != 1:
+			real_accepted = false
+			malformed_failures.append("rejected %s=%s" % [pair[0], pair[1]])
+	var parse_ok := accepted and bare_refused and each_refused and http_refused and date_refused and num_refused and junk_refused and malformed_refused and real_accepted
+	print("pico2 mpa provenance: full catalogue loads ", accepted, ", no source refused ", bare_refused, ", each key missing or blank refused ", each_refused, ", http URL refused ", http_refused, ", no ISO date refused ", date_refused, ", non-string licence refused ", num_refused, ", not an object refused ", junk_refused, ", empty host or impossible date refused ", malformed_refused, ", real host and dates load ", real_accepted, " ", malformed_failures, " ", "OK" if parse_ok else "FAIL")
+	ok = ok and parse_ok
+
+	# Runtime: the same ring, near its edge. Without a source: no tone, no ping.
+	var areas := SoundScape.areas_from_text(bare)
+	var no_src := SoundScape.new()
+	no_src.set_areas(areas)
+	no_src.observe_position(-0.001, 0.5, 0.0)
+	var crossed := no_src.observe_position(0.2, 0.2, 0.0)
+	var silent := true
+	for v in no_src.render_mpa(int(0.3 * SoundScape.MIX_RATE)):
+		if v != Vector2.ZERO:
+			silent = false
+	var set_ok := no_src.boundary_count() == 0 and not crossed and silent and no_src.boundary_source().is_empty()
+	no_src.free()
+
+	# load_boundaries on a file without a source: refused, 0 areas, message names the file.
+	var bad_path := "user://mpa-boundaries-no-source.json"
+	var good_path := "user://mpa-boundaries-with-source.json"
+	var f := FileAccess.open(bad_path, FileAccess.WRITE)
+	f.store_string(bare)
+	f.close()
+	f = FileAccess.open(good_path, FileAccess.WRITE)
+	f.store_string(full)
+	f.close()
+	var loader := SoundScape.new()
+	var n_bad := loader.load_boundaries(bad_path)
+	var msg := loader.mpa_refusal
+	loader.observe_position(-0.001, 0.5, 0.0)
+	var bad_silent := true
+	for v in loader.render_mpa(int(0.3 * SoundScape.MIX_RATE)):
+		if v != Vector2.ZERO:
+			bad_silent = false
+	var refused_ok := n_bad == 0 and loader.boundary_count() == 0 and bad_silent and msg.begins_with("bmsail: MPA boundaries refused (mpa-boundaries-no-source.json: missing source_url, publisher, licence, retrieved_at)") and msg.contains("(n/a)")
+	var n_good := loader.load_boundaries(good_path)
+	var good_ok := n_good == 1 and loader.mpa_refusal == "" and str(loader.boundary_source().get("licence", "")) == "test only"
+	var n_missing := loader.load_boundaries("user://mpa-boundaries-absent.json")
+	var missing_ok := n_missing == 0 and loader.mpa_refusal == ""
+	loader.free()
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(bad_path))
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(good_path))
+	var run_ok := set_ok and refused_ok and good_ok and missing_ok
+	print("pico2 mpa fail closed: set_areas without a source plays nothing ", set_ok, ", file without a source refused and silent ", refused_ok, " [", msg, "], file with a source loads ", good_ok, ", absent file silent with no refusal ", missing_ok, " ", "OK" if run_ok else "FAIL")
+	ok = ok and run_ok
+	return ok
+
+## Review fix on PR #31: every new sound has an on-screen equivalent and a
+## legend. The cue lines name the swell period, the current and the protected
+## area (name, "approximate boundary, not an official limit", publisher and
+## date); they stay on screen when the sound is muted; they fit the frame; the
+## legend is reachable from Menu → Settings and fits the panel.
+func _pico2_cues() -> bool:
+	var ok := true
+	var re := RegEx.new()
+	re.compile("%[-+0-9.]*[sdf]")
+	var miss := 0
+	var bad_ph: PackedStringArray = []
+	for k in UiStrings.PICO2_CUE_KEYS:
+		var en := UiStrings.s(k, "en")
+		var fr := UiStrings.s(k, "fr")
+		if en.strip_edges() == "" or fr.strip_edges() == "":
+			miss += 1
+		var pe: PackedStringArray = []
+		var pf: PackedStringArray = []
+		for mm in re.search_all(en):
+			pe.append(mm.get_string())
+		for mm in re.search_all(fr):
+			pf.append(mm.get_string())
+		if pe != pf:
+			bad_ph.append(k)
+	var str_ok := miss == 0 and bad_ph.is_empty()
+	print("pico2 cue strings EN/FR present ", miss == 0, ", same placeholders ", bad_ph.is_empty(), " ", bad_ph, " ", "OK" if str_ok else "FAIL")
+	ok = ok and str_ok
+
+	# Pure lines: nothing active -> nothing written. Swell only -> one line with the baked values.
+	var none := SoundScape.cue_lines("en", {})
+	var swell_en := SoundScape.cue_lines("en", {"swell_on": true, "swell_period_s": 11.8, "swell_height_m": 0.82, "swell_from_deg": 255.0})
+	var swell_fr := SoundScape.cue_lines("fr", {"swell_on": true, "swell_period_s": 11.8, "swell_height_m": 0.82, "swell_from_deg": 255.0})
+	var cur_en := SoundScape.cue_lines("en", {"current_on": true, "current_kn": 1.5, "current_towards_deg": 90.0})
+	var long_name := "Parc naturel marin de l'estuaire de la Gironde et de la mer des Pertuis"
+	var long_pub := "Office francais de la biodiversite, Direction des aires marines"
+	var mpa_d := {"mpa_on": true, "mpa_inside": false, "mpa_name": long_name, "mpa_publisher": long_pub, "mpa_retrieved_at": "2026-12-17T10:00:00Z"}
+	var mpa_en := SoundScape.cue_lines("en", mpa_d)
+	var mpa_fr := SoundScape.cue_lines("fr", mpa_d)
+	var unnamed := SoundScape.cue_lines("en", {"mpa_on": true, "mpa_name": "", "mpa_publisher": "Self-test fixture", "mpa_retrieved_at": "2026-12-17"})
+	var pure_ok := none.is_empty() and swell_en.size() == 1 and swell_en[0] == "Swell pulse: every 11.8 s, 0.82 m, from 255°"
+	pure_ok = pure_ok and swell_fr[0] == "Houle (pulsation) : toutes les 11.8 s, 0.82 m, de 255°"
+	pure_ok = pure_ok and cur_en.size() == 1 and cur_en[0] == "Current tone: 1.5 kn towards 90°"
+	pure_ok = pure_ok and mpa_en.size() == 3 and mpa_en[0].begins_with("Protected area near: Parc naturel marin") and mpa_en[0].ends_with("…")
+	pure_ok = pure_ok and mpa_en[1] == "Approximate boundary, not an official limit" and mpa_en[2].begins_with("Source: Office francais") and mpa_en[2].ends_with(", 2026-12-17")
+	pure_ok = pure_ok and mpa_fr[1] == "Limite approximative, pas une limite officielle" and unnamed[0] == "Protected area near: n/a"
+	print("pico2 cue lines: none when silent ", none.is_empty(), ", swell [", swell_en[0], "], current [", cur_en[0], "], boundary [", " | ".join(mpa_en), "], unnamed area n/a ", unnamed[0] == "Protected area near: n/a", " ", "OK" if pure_ok else "FAIL")
+	ok = ok and pure_ok
+
+	# Width: the longest cue lines stay inside the 1920 px frame (same rule as _pico26_strings_and_strip).
+	var px_per_m := VIEW_H_PX / (2.0 * 1.5 * tan(deg_to_rad(VIEW_FOV_DEG / 2.0)))
+	var s_px := HudPanel.STRIP_PIXEL_SIZE * px_per_m
+	var font := ThemeDB.fallback_font
+	var widest := 0.0
+	var widest_line := ""
+	for l in ["en", "fr"]:
+		var lines := SoundScape.cue_lines(l, {"swell_on": true, "swell_period_s": 18.8, "swell_height_m": 10.88, "swell_from_deg": 358.0, "current_on": true, "current_kn": 18.8, "current_towards_deg": 358.0, "mpa_on": true, "mpa_inside": true, "mpa_name": long_name, "mpa_publisher": long_pub, "mpa_retrieved_at": "2026-12-17"})
+		for line in lines:
+			var w := font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, HudPanel.STRIP_FONT_SIZE).x * s_px
+			if w > widest:
+				widest = w
+				widest_line = line
+	var margin := (VIEW_W_PX - widest) / 2.0
+	var width_ok := margin >= STRIP_MIN_MARGIN_PX
+	print("pico2 cue width: widest ", "%.0f" % widest, " px of 1920, margin ", "%.1f" % margin, " px (min ", STRIP_MIN_MARGIN_PX, ") [", widest_line, "] ", "OK" if width_ok else "FAIL")
+	ok = ok and width_ok
+
+	# Runtime: a boundary near the boat writes the area name, muted or not.
+	var src_json := JSON.stringify(PICO2_TEST_SOURCE)
+	var full := src_json.substr(0, src_json.length() - 1) + "," + PICO2_TEST_RING + "}"
+	var cat := SoundScape.catalogue_from_text(full)
+	var ss := SoundScape.new()
+	ss.set_areas(cat["areas"], cat["source"])
+	var far := ss.cue_lines_now("en")
+	ss.observe_position(-0.001, 0.5, 0.0)
+	var near := ss.cue_lines_now("en")
+	ss.set_muted(true)
+	var near_muted := ss.cue_lines_now("fr")
+	ss.observe_position(0.2, 0.2, 0.0)
+	var crossing := ss.cue_lines_now("en")
+	ss.free()
+	var rt_ok := far.is_empty() and near.size() == 3 and near[0] == "Protected area near: Test square" and near[2] == "Source: Self-test fixture, 2026-12-17"
+	rt_ok = rt_ok and near_muted.size() == 3 and near_muted[0] == "Aire protégée proche : Test square"
+	rt_ok = rt_ok and crossing.size() == 3 and crossing[0] == "In protected area: Test square"
+	print("pico2 cue runtime: nothing before a position ", far.is_empty(), ", near edge [", " | ".join(near), "], still written when muted ", near_muted.size() == 3, ", crossing ping writes [", crossing[0] if crossing.size() > 0 else "", "] ", "OK" if rt_ok else "FAIL")
+	ok = ok and rt_ok
+
+	# Scene: the launch file has a swell, so the HUD writes the swell cue; it stays when muted.
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	var m: Node = packed.instantiate()
+	root.add_child(m)
+	m.call("_process", 1.0 / 60.0)
+	var panel: HudPanel = m.get("hud_panel") as HudPanel
+	var lang := str(m.get("lang"))
+	var aux_on := panel.aux.text
+	m.call("_toggle_mute")
+	m.call("_process", 1.0 / 60.0)
+	var aux_muted := panel.aux.text
+	m.call("_toggle_mute")
+	# A boundary near the boat (self-test catalogue, edge about 40 m east): the area
+	# name is written, and the hint and heel lines give way so the block does not grow
+	# by more than one line over the plain HUD.
+	var leg: Dictionary = m.get("leg")
+	var here := SkySun.track_lat_lon(leg.get("points", []), float(m.get("progress_nm")))
+	var ring := [[here.y + 0.0005, here.x - 0.05], [here.y + 0.1, here.x - 0.05], [here.y + 0.1, here.x + 0.05], [here.y + 0.0005, here.x + 0.05], [here.y + 0.0005, here.x - 0.05]]
+	var near_areas := SoundScape.areas_from_doc({"features": [{"type": "Feature", "properties": {"site_name": "Test square"}, "geometry": {"type": "Polygon", "coordinates": [ring]}}]})
+	var snd: SoundScape = m.get("sound") as SoundScape
+	snd.set_areas(near_areas, PICO2_TEST_SOURCE)
+	m.call("_process", 1.0 / 60.0)
+	var aux_mpa := panel.aux.text
+	snd.set_areas([])
+	m.call("_process", 1.0 / 60.0)
+	var mpa_scene := aux_mpa.contains(": Test square") and aux_mpa.contains(UiStrings.s("cue_mpa_note", lang)) and not aux_mpa.contains(UiStrings.s("hud_hint_menu", lang))
+	mpa_scene = mpa_scene and aux_mpa.split("\n").size() <= aux_on.split("\n").size() + 1
+	print("pico2 cue scene boundary: area name and note written ", mpa_scene, ", aux lines ", aux_mpa.split("\n").size(), " vs plain ", aux_on.split("\n").size(), " ", "OK" if mpa_scene else "FAIL")
+	ok = ok and mpa_scene
+	var swell_key := UiStrings.s("cue_swell", lang).split(":")[0].split(" (")[0]
+	var scene_ok := aux_on.contains(swell_key) and aux_muted.contains(swell_key) and aux_muted.contains(UiStrings.s("sound_off", lang))
+	# Legend: Settings has the row; the legend level lists every legend line, then Back.
+	var menu: XrMenu = m.get("menu") as XrMenu
+	m.call("_open_menu")
+	menu.set_level(XrMenu.LEVEL_SETTINGS, m.call("_menu_ctx"))
+	var legend_i := -1
+	for i in menu.rows.size():
+		if str(menu.rows[i]["id"]) == XrMenu.R_LEGEND:
+			legend_i = i
+	menu.highlight = legend_i
+	m.call("_menu_activate")
+	var at_legend := menu.level == XrMenu.LEVEL_LEGEND and menu.rows.size() == UiStrings.LEGEND_KEYS.size() + 1
+	var on_back := at_legend and str(menu.rows[menu.highlight]["id"]) == XrMenu.R_BACK
+	m.call("_menu_activate")
+	var back_to_settings := menu.level == XrMenu.LEVEL_SETTINGS
+	m.call("_close_menu")
+	m.queue_free()
+	var legend_ok := legend_i >= 0 and at_legend and on_back and back_to_settings
+	print("pico2 cue scene: HUD writes the swell cue ", aux_on.contains(swell_key), ", still when muted ", aux_muted.contains(swell_key), "; Settings -> Sound legend opens ", at_legend, ", Back highlighted ", on_back, ", Back returns to Settings ", back_to_settings, " ", "OK" if scene_ok and legend_ok else "FAIL")
+	ok = ok and scene_ok and legend_ok
+	return ok
+
+## Review fix on PR #31: a silent new layer writes exact zeros through the
+## fast path, the mute master still fades, and a layer that gets a target
+## afterwards slews in as before (no click: the first sample is under 0.001).
+func _pico2_silent_fast_path() -> bool:
+	var ss := SoundScape.new()
+	var n := int(0.2 * SoundScape.MIX_RATE)
+	var zero := true
+	for buf in [ss.render_swell(n, 0.0), ss.render_current(n), ss.render_mpa(n)]:
+		if (buf as PackedVector2Array).size() != n:
+			zero = false
+		for v in buf:
+			if v != Vector2.ZERO:
+				zero = false
+	ss.set_muted(true)
+	ss.render_swell(n, 0.0)
+	ss.render_current(n)
+	ss.render_mpa(n)
+	var faded := ss._master[SoundScape.Layer.SWELL] == 0.0 and ss._master[SoundScape.Layer.CURRENT] == 0.0 and ss._master[SoundScape.Layer.MPA] == 0.0
+	ss.set_muted(false)
+	ss.set_current(1.5, 90.0)
+	var cur := ss.render_current(int(0.3 * SoundScape.MIX_RATE))
+	var first_zero := absf(cur[0].x) < 0.001
+	var peak := 0.0
+	for i in range(cur.size() - 200, cur.size()):
+		peak = maxf(peak, absf(cur[i].x))
+	ss.free()
+	var good := zero and faded and first_zero and peak > 0.05
+	print("pico2 silent fast path: zero buffers of the right size ", zero, ", mute master still fades to 0 ", faded, ", current slews in after (first sample under 0.001 ", first_zero, ", peak ", "%.3f" % peak, ") ", "OK" if good else "FAIL")
 	return good
