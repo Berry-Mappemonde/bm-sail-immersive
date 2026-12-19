@@ -443,9 +443,10 @@ static func areas_from_doc(parsed: Dictionary) -> Array:
 	return out
 
 ## The provenance of a catalogue: {"ok", "reason", "source"}. ok is true only
-## when every MPA_REQUIRED_KEYS entry is a non-empty string, source_url starts
-## with https:// and retrieved_at starts with a YYYY-MM-DD date. reason names
-## what is missing, for the refusal message.
+## when every MPA_REQUIRED_KEYS entry is a non-empty string, source_url is an
+## https:// URL with a real host (https_host_ok) and retrieved_at is a real
+## ISO-8601 date or UTC date-time (iso_date_ok). reason names the field, for
+## the refusal message.
 static func catalogue_source(doc) -> Dictionary:
 	if typeof(doc) != TYPE_DICTIONARY:
 		return {"ok": false, "reason": "not a JSON object", "source": {}}
@@ -461,11 +462,66 @@ static func catalogue_source(doc) -> Dictionary:
 		return {"ok": false, "reason": "missing " + ", ".join(missing), "source": {}}
 	if not str(src["source_url"]).to_lower().begins_with("https://"):
 		return {"ok": false, "reason": "source_url is not an https:// URL", "source": {}}
-	var re := RegEx.new()
-	re.compile("^[0-9]{4}-[0-9]{2}-[0-9]{2}")
-	if re.search(str(src["retrieved_at"])) == null:
-		return {"ok": false, "reason": "retrieved_at is not an ISO-8601 date", "source": {}}
+	if not https_host_ok(str(src["source_url"])):
+		return {"ok": false, "reason": "source_url has no valid host", "source": {}}
+	if not iso_date_ok(str(src["retrieved_at"])):
+		return {"ok": false, "reason": "retrieved_at is not a real ISO-8601 date", "source": {}}
 	return {"ok": true, "reason": "", "source": src}
+
+## True when url is https:// followed by a host name with at least one dot
+## (letters, digits and hyphens per label), an optional numeric port, then
+## nothing or a path, query or fragment. Rejects "https://", "https:///x",
+## "https://?q=1" and a host made only of user info.
+static func https_host_ok(url: String) -> bool:
+	var u := url.strip_edges()
+	if not u.to_lower().begins_with("https://"):
+		return false
+	var rest := u.substr(8)
+	var end := rest.length()
+	for ch in ["/", "?", "#"]:
+		var i := rest.find(ch)
+		if i != -1 and i < end:
+			end = i
+	var authority := rest.substr(0, end)
+	var at := authority.rfind("@")
+	if at != -1:
+		authority = authority.substr(at + 1)
+	var host := authority
+	var colon := authority.rfind(":")
+	if colon != -1:
+		host = authority.substr(0, colon)
+		var port := authority.substr(colon + 1)
+		if not port.is_valid_int() or int(port) < 1 or int(port) > 65535:
+			return false
+	var re := RegEx.new()
+	re.compile("^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$")
+	return re.search(host) != null
+
+## True for a real calendar date YYYY-MM-DD, or that date followed by
+## THH:MM[:SS[.fraction]] and Z or +00:00 (the UTC form tools/data_guard.py
+## accepts). Rejects 2026-02-31, 2026-02-28junk and 2026/02/28.
+static func iso_date_ok(text: String) -> bool:
+	var re := RegEx.new()
+	re.compile("^([0-9]{4})-([0-9]{2})-([0-9]{2})(T([0-9]{2}):([0-9]{2})(:([0-9]{2})(\\.[0-9]+)?)?(Z|\\+00:00))?$")
+	var m := re.search(text.strip_edges())
+	if m == null:
+		return false
+	var y := int(m.get_string(1))
+	var mo := int(m.get_string(2))
+	var d := int(m.get_string(3))
+	if mo < 1 or mo > 12 or d < 1:
+		return false
+	var days := [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+	var leap := (y % 4 == 0 and y % 100 != 0) or y % 400 == 0
+	var max_day: int = 29 if (mo == 2 and leap) else int(days[mo - 1])
+	if d > max_day:
+		return false
+	if m.get_string(4) != "":
+		if int(m.get_string(5)) > 23 or int(m.get_string(6)) > 59:
+			return false
+		if m.get_string(8) != "" and int(m.get_string(8)) > 59:
+			return false
+	return true
 
 ## A source dictionary is usable when it passes catalogue_source.
 static func source_ok(src: Dictionary) -> bool:

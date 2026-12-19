@@ -130,6 +130,6 @@ No protected-area polygon file is shipped. `godot/scripts/sound_scape.gd` would 
 | `source_url` | `https://` URL of the official publisher's page or service for the polygons |
 | `publisher` | the official body that publishes the boundaries |
 | `licence` | the licence of the polygons, as the publisher states it |
-| `retrieved_at` | ISO-8601 date of the download (`YYYY-MM-DD…`) |
+| `retrieved_at` | Real calendar date of the download, `YYYY-MM-DD`, or that date with a UTC time (`YYYY-MM-DDTHH:MM:SSZ`). Anything else is refused |
 
 The pull request that adds such a file must also add a row here naming the publisher, the URL, the licence and the date, and a `THIRD_PARTY_LICENSES` entry when the licence asks for one. `tools/data_guard.py` also applies to `godot/data/**/*.json` (the `source`, `licence`, `retrieved_at`, `mode` and `coverage` keys and a `data/` source copy). The boundary is drawn and heard as an approximate boundary, never as an official limit.

@@ -3744,8 +3744,51 @@ func _pico2_mpa_provenance() -> bool:
 	var date_refused := not bool(SoundScape.catalogue_from_text(JSON.stringify(d_date))["ok"])
 	var num_refused := not bool(SoundScape.catalogue_from_text(JSON.stringify(d_num))["ok"])
 	var junk_refused := not bool(SoundScape.catalogue_from_text("[1, 2]")["ok"]) and not bool(SoundScape.catalogue_from_text("")["ok"])
-	var parse_ok := accepted and bare_refused and each_refused and http_refused and date_refused and num_refused and junk_refused
-	print("pico2 mpa provenance: full catalogue loads ", accepted, ", no source refused ", bare_refused, ", each key missing or blank refused ", each_refused, ", http URL refused ", http_refused, ", no ISO date refused ", date_refused, ", non-string licence refused ", num_refused, ", not an object refused ", junk_refused, " ", "OK" if parse_ok else "FAIL")
+	# Malformed values that pass a prefix check: refused, no areas, reason names the field.
+	var bad_values := [
+		["source_url", "https://"],
+		["source_url", "https:///x"],
+		["source_url", "https://?q=1"],
+		["source_url", "https://#top"],
+		["source_url", "https://user@/x"],
+		["source_url", "https://example"],
+		["source_url", "https://example.org:abc/x"],
+		["retrieved_at", "2026-02-31"],
+		["retrieved_at", "2026-02-31junk"],
+		["retrieved_at", "2026-02-28junk"],
+		["retrieved_at", "2026/02/28"],
+		["retrieved_at", "2026-13-01"],
+		["retrieved_at", "2026-00-10"],
+		["retrieved_at", "2025-02-29"],
+		["retrieved_at", "2026-02-28T25:00:00Z"],
+		["retrieved_at", "2026-02-28T10:00:00+02:00"],
+	]
+	var malformed_refused := true
+	var malformed_failures: PackedStringArray = []
+	for pair in bad_values:
+		var dm: Dictionary = JSON.parse_string(full)
+		dm[pair[0]] = pair[1]
+		var cm := SoundScape.catalogue_from_text(JSON.stringify(dm))
+		if bool(cm["ok"]) or not (cm["areas"] as Array).is_empty() or not str(cm["reason"]).begins_with(str(pair[0])):
+			malformed_refused = false
+			malformed_failures.append("%s=%s" % [pair[0], pair[1]])
+	# Real values still load.
+	var good_values := [
+		["source_url", "https://data.example.org:8443/mpa?v=1#x"],
+		["retrieved_at", "2028-02-29"],
+		["retrieved_at", "2026-12-07T04:44:39Z"],
+		["retrieved_at", "2026-12-07T04:44:39.5+00:00"],
+	]
+	var real_accepted := true
+	for pair in good_values:
+		var dg: Dictionary = JSON.parse_string(full)
+		dg[pair[0]] = pair[1]
+		var cg := SoundScape.catalogue_from_text(JSON.stringify(dg))
+		if not bool(cg["ok"]) or (cg["areas"] as Array).size() != 1:
+			real_accepted = false
+			malformed_failures.append("rejected %s=%s" % [pair[0], pair[1]])
+	var parse_ok := accepted and bare_refused and each_refused and http_refused and date_refused and num_refused and junk_refused and malformed_refused and real_accepted
+	print("pico2 mpa provenance: full catalogue loads ", accepted, ", no source refused ", bare_refused, ", each key missing or blank refused ", each_refused, ", http URL refused ", http_refused, ", no ISO date refused ", date_refused, ", non-string licence refused ", num_refused, ", not an object refused ", junk_refused, ", empty host or impossible date refused ", malformed_refused, ", real host and dates load ", real_accepted, " ", malformed_failures, " ", "OK" if parse_ok else "FAIL")
 	ok = ok and parse_ok
 
 	# Runtime: the same ring, near its edge. Without a source: no tone, no ping.
